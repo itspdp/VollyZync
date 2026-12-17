@@ -2,7 +2,7 @@
 // Firebase keys live in firebase-config.json (separate file).
 export const SITE = {
   sdk: '13.4.0',                        // Firebase JS SDK version (change here to upgrade)
-  credit: { text: 'Made by Pranay', btnLabel: 'Contact', btnUrl: 'https://example.com', size: 12 }
+  credit: { text: 'Made by Pranay', btnLabel: 'Contact', btnUrl: 'https://wa.me/+917987942509?text=Hello%20Pranay%2C%20Volleyball%20Score%20Ke%20Bare%20Me', size: 12 }
 };
 // ---------------------------------------------------------------------------
 const B = 'https://www.gstatic.com/firebasejs/' + SITE.sdk + '/';
