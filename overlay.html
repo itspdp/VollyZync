@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset=utf-8><title>Volleyball Overlay</title>
+<!-- OBS: Sources > Browser > URL = this page, 1920x1080, above your video source. Options: ?s=1.3 (size) &lang=hi &bg=green (chroma key) -->
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel=stylesheet>
+<style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;color:#fff;font:700 1rem/1.2 'Plus Jakarta Sans','Noto Sans Devanagari',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#o{position:fixed;left:50%;bottom:4.4rem;transform:translateX(-50%);width:78rem;display:grid;gap:.6rem}
+.bar{display:grid;grid-template-columns:1fr 14rem 1fr;background:#0f172af2;border-radius:1.4rem;overflow:hidden;box-shadow:0 .5rem 2rem #0007}
+.tm{display:flex;align-items:center;gap:1rem;padding:.8rem 1.2rem;border-left:.7rem solid var(--c);font-size:2rem;min-width:0}
+.tm.r{flex-direction:row-reverse;border-left:0;border-right:.7rem solid var(--c);text-align:right}
+.n{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.n small{font-size:.9rem;opacity:.8}
+.sc{font-size:3.6rem;font-weight:800;min-width:5.5rem;text-align:center;background:#fff;color:#0f172a;border-radius:.8rem}
+.mid{background:#1e293b;text-align:center;padding:.5rem;display:grid;align-content:center;gap:.2rem;font-size:1rem}.mid b{font-size:2rem}
+.live{background:#dc2626;border-radius:99px;padding:.1rem .7rem;animation:pl 1.4s infinite}.pz{background:#f59e0b;color:#111;border-radius:99px;padding:.1rem .7rem}
+.sub{display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap;font-size:1.1rem}
+.sub span{background:#0f172ad9;border-radius:99px;padding:.2rem .9rem}.sub .hot{background:#f59e0b;color:#111}
+.ban{justify-self:center;background:#f59e0b;color:#111;border-radius:1rem;padding:.6rem 1.6rem;font-size:1.5rem}
+#sp{position:fixed;top:2rem;right:2rem}#sp img{display:block;max-width:18rem;max-height:7rem;background:#fff;border-radius:1rem;padding:.5rem}
+#tk{position:fixed;left:0;right:0;bottom:0;height:2.8rem;background:#0f172af2;overflow:hidden;white-space:nowrap;align-items:center;display:flex}
+#tk span{display:inline-block;padding-left:100%;font-size:1.4rem;animation:tk 28s linear infinite}
+#br{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);width:44rem;max-height:60%;background:#0f172af7;border-radius:2rem;padding:2rem;text-align:center;box-shadow:0 1rem 3rem #000a;animation:fi .5s}
+#br img{max-width:100%;max-height:14rem;border-radius:1rem}#br h2{margin:.6rem 0;font-size:2.6rem}#br p{margin:0;font-size:1.6rem;opacity:.9}
+#o:empty,#sp:empty,#tk:empty,#br:empty{display:none}
+@keyframes pl{50%{opacity:.6}}@keyframes tk{to{transform:translateX(-100%)}}@keyframes fi{from{opacity:0;top:46%}}@keyframes bp{40%{transform:scale(1.2);background:#fde047}}.bump{animation:bp .6s}
+</style></head><body><div id=o></div><div id=sp></div><div id=tk></div><div id=br></div>
+<script type=module>
+const q=new URLSearchParams(location.search);
+if(q.get('lang'))localStorage.vbLang=q.get('lang');            // must be set before config.js loads
+const{fb,t,esc,info,now}=await import('./config.js');
+const fit=()=>{document.documentElement.style.fontSize=innerWidth/120*(+q.get('s')||1)+'px'};fit();addEventListener('resize',fit);   // scales with the source size (16px at 1920 wide)
+if(q.get('bg'))document.body.style.background=q.get('bg');
+const S={},prev={},kept={},$=i=>document.getElementById(i);
+const put=(id,h)=>{if(kept[id]===h)return;kept[id]=h;const e=$(id);e.innerHTML=h;e.querySelectorAll('img').forEach(i=>{i.onerror=()=>i.remove()})};   // only re-render on change; broken images vanish
+function draw(){const m=S.liveMatch,tr=S.tournament||{},P=S.blogspotPromo||{},on=P.enabled;
+ put('sp',on&&P.sponsorLogoUrl?`<img src="${esc(P.sponsorLogoUrl)}" alt="">`:'');
+ const tk=on&&(P.tickerText||P.announcementTitle);put('tk',tk?`<span>${esc(P.tickerText||P.announcementTitle+' — '+(P.announcementText||''))}</span>`:'');
+ if(!m||!m.teamA||m.status==='IDLE'){put('o','');put('br','');return}
+ const i=info(m),br=m.status==='PAUSED'||m.status==='SET_BREAK',at=m.activeTimeout&&m.activeTimeout.team&&m.activeTimeout.endsAt>now();
+ const side=(x,k,r)=>{const b=prev[k]!=null&&prev[k]!==x.score,l=x.timeoutsLeft==null?2:x.timeoutsLeft;prev[k]=x.score;
+  return`<div class="tm${r?' r':''}" style="--c:${esc(x.color)}"><span class=n>${esc(x.name)}${m.serving===k?' 🏐':''} <small>${'●'.repeat(l)}${'○'.repeat(2-l)}</small></span><span class="sc${b?' bump':''}">${x.score}</span></div>`};
+ const hot=(c,k)=>c?`<span class=hot>${t(k)}</span>`:'';
+ put('o',`<div class=bar>${side(m.teamA,'A')}<div class=mid><span><span class="${br?'pz':'live'}">${br?t('paused'):t('live')}</span></span><b>${m.teamA.sets} - ${m.teamB.sets}</b><span>${t('set')} ${m.currentSet}/${m.totalSets}</span></div>${side(m.teamB,'B',1)}</div>`
+  +(at?`<div class=ban id=tm>⏱</div>`:'')+(m.status==='MATCH_END'?`<div class=ban>🏆 ${t('winner')}: ${esc(m.teamA.sets>m.teamB.sets?m.teamA.name:m.teamB.name)}</div>`:'')
+  +`<div class=sub>${tr.title?`<span>${esc(tr.title)}</span>`:''}${m.matchLabel?`<span>${esc(m.matchLabel)}</span>`:''}${br&&m.pauseReason?`<span>${esc(m.pauseReason)}</span>`:''}${Object.values(m.setHistory||{}).map(s=>`<span>S${s.set} ${s.a}-${s.b}</span>`).join('')}${i.mp?hot(1,'mp'):hot(i.sp,'sp')}${hot(i.deuce,'deuce')}${hot(i.sw,'sw')}</div>`);
+ put('br',br&&on&&P.showPromoOnPause!==false&&(P.breakHeadline||P.breakBannerUrl)?`${P.breakBannerUrl?`<img src="${esc(P.breakBannerUrl)}" alt="">`:''}<h2>${esc(P.breakHeadline)}</h2><p>${esc(P.breakMessage)}</p>`:'')}
+setInterval(()=>{const e=$('tm'),m=S.liveMatch;if(!e||!m||!m.activeTimeout)return;   // countdown updates in place (no re-render)
+ const l=Math.ceil((m.activeTimeout.endsAt-now())/1000);if(l>0)e.textContent='⏱ '+l+'s '+t('timeout')+' · '+m['team'+m.activeTimeout.team].name;else{e.remove();kept.o=''}},250);
+fb().then(f=>{for(const k of['liveMatch','tournament','blogspotPromo'])f.onValue(f.ref(f.db,'pub/'+k),s=>{S[k]=s.val();draw()})}).catch(x=>{$('o').textContent='⚠ '+x.message});
+</script></body></html>

@@ -1,0 +1,70 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel=stylesheet><link rel=stylesheet href=styles.css></head><body>
+<div class=bar><b>🛠 Admin</b><span class=row><a class="btn sm" href=scorer.html>Scorer</a><button class="btn sm" id=so hidden>⎋</button></span></div>
+<main id=app></main><footer class=cr></footer>
+<script type=module>
+import{fb,esc,footer}from'./config.js';
+let F,u,ad,ld,tab='t';const S={},$=s=>document.querySelector(s),R=p=>F.ref(F.db,p);
+const TABS=[['t','Tournament'],['s','Scorers'],['p','Blogspot'],['g','Standings & Fixtures'],['a','Archive'],['c','Site']];
+const FLD={
+ t:[['title','Tournament name'],['date','Date'],['venue','Venue'],['defTotalSets','Default total sets (1, 3 or 5)','n'],['defSetPoints','Default points per set','n'],['defDecPoints','Default deciding set points','n']],
+ p:[['enabled','Promo enabled','b'],['coverImageUrl','Cover image URL'],['coverCaption','Cover caption'],['sponsorLogoUrl','Sponsor logo URL (OBS overlay, top-right)'],['announcementTitle','Announcement title'],['announcementText','Announcement text'],['tickerText','Ticker (one line)'],['ctaLabel','Button label'],['ctaUrl','Button link'],['showPromoOnPause','Show break promo on pause','b'],['breakBannerUrl','Break banner image URL'],['breakHeadline','Break headline'],['breakMessage','Break message']]};
+const fixSorted=()=>Object.entries((S.tournament||{}).nextFixtures||{}).sort((x,y)=>(x[1].order||0)-(y[1].order||0));
+const fp=(f={})=>{const a=prompt('Match label (e.g. Pool A - Match 3)',f.matchLabel||'');if(a===null)return;const b=prompt('Team A',f.teamA||''),c=prompt('Team B',f.teamB||''),d=prompt('Time (e.g. 2:30 PM)',f.time||''),e=prompt('Note (e.g. Court 1)',f.note||'');if(b&&c)return{matchLabel:a,teamA:b,teamB:c,time:d||'',note:e||''}};
+const form=(k,path,v={})=>`<div class=card>${FLD[k].map(([f,l,ty])=>ty==='b'?`<label class=row><span>${l}</span><input type=checkbox id=${k}_${f} ${v[f]?'checked':''}></label>`:`<label>${l}<input id=${k}_${f} value="${esc(v[f]==null?'':v[f])}" ${ty==='n'?'type=number':''}></label>`).join('')}<button class="btn p" data-a=save data-k=${k} data-p="${path}">Save</button></div>`;
+const list=(o,b)=>Object.entries(o||{}).map(([id,r])=>`<div class=row><span>${esc(r.name)} · ${esc(r.email)}</span><span>${b(id)}</span></div>`).join('')||'<small>None</small>';
+function body(){const T=S.tournament||{};
+ if(tab==='t')return form('t','pub/tournament',T);
+ if(tab==='p')return`<div class=card><b>ℹ These banners & announcements appear ONLY on the Blogspot post and the OBS overlay. They stay hidden on the GitHub Pages public hub.</b></div>`+form('p','pub/blogspotPromo',S.promo);
+ if(tab==='s')return`<div class=card><b>Scorer requests</b>${list(S.req,id=>`<button class="btn sm p" data-a=ok data-id=${id}>Approve</button> <button class="btn sm" data-a=no data-id=${id}>Reject</button>`)}</div><div class=card><b>Approved scorers</b>${list(S.sc,id=>`<button class="btn sm" data-a=rv data-id=${id}>Revoke</button>`)}</div>`;
+ if(tab==='g'){const G=T.groups||{},bs='style="padding:2px 10px;min-height:32px"',K=[['played','P'],['won','W'],['lost','L'],['setsWon','SW'],['setsLost','SL'],['points','Pts']];
+  const cell=(g,i,f,v)=>`<td><button class=btn ${bs} data-a=sd data-g=${g} data-i=${i} data-f=${f} data-d=1>+</button><br><b>${v||0}</b><br><button class=btn ${bs} data-a=sd data-g=${g} data-i=${i} data-f=${f} data-d=-1>−</button></td>`;
+  const rank=(a,b)=>(b[1].points||0)-(a[1].points||0)||((b[1].setsWon||0)-(b[1].setsLost||0))-((a[1].setsWon||0)-(a[1].setsLost||0));   // points, then set difference
+  const grp=Object.entries(G).map(([g,x])=>`<div class=card><div class=row><b>${esc(x.name)}</b><span><button class="btn sm" data-a=gr data-g=${g}>Rename</button> <button class="btn sm" data-a=gd data-g=${g}>Delete</button> <button class="btn sm p" data-a=ta data-g=${g}>+ Team</button></span></div><div class=scroll><table><tr><th>Team${K.map(k=>`<th>${k[1]}`).join('')}<th></tr>${Object.entries(x.teams||{}).sort(rank).map(([i,r])=>`<tr><td><button class="btn sm" data-a=tr data-g=${g} data-i=${i}>${esc(r.name)}</button>${K.map(k=>cell(g,i,k[0],r[k[0]])).join('')}<td><button class="btn sm" data-a=tx data-g=${g} data-i=${i}>×</button></tr>`).join('')}</table></div></div>`).join('');
+  const fx=fixSorted().map(([id,f])=>`<div class=row><span>${esc(f.matchLabel)} · ${esc(f.teamA)} vs ${esc(f.teamB)} · ${esc(f.time)} ${esc(f.note)}</span><span><button class="btn sm" data-a=fu data-id=${id} data-d=-1>↑</button> <button class="btn sm" data-a=fu data-id=${id} data-d=1>↓</button> <button class="btn sm" data-a=fe data-id=${id}>Edit</button> <button class="btn sm p" data-a=fl data-id=${id}>Load into Scorer</button> <button class="btn sm" data-a=fx data-id=${id}>✓ Done</button></span></div>`).join('')||'<small>No fixtures yet</small>';
+  return`<div class=row><b>Groups & Points Table</b><button class="btn sm p" data-a=ga>+ Group</button></div>${grp||'<div class=card>No groups yet</div>'}<div class=card><div class=row><b>Next fixtures</b><button class="btn sm p" data-a=fa>+ Fixture</button></div>${fx}</div>`}
+ if(tab==='a')return Object.entries(S.arch||{}).sort().reverse().map(([id,r])=>`<div class=card><div class=row><b>${esc(r.teamA)} ${r.setsA}-${r.setsB} ${esc(r.teamB)}</b><span><button class="btn sm" data-a=ren data-id=${id}>Edit</button> <button class="btn sm" data-a=del data-id=${id}>Delete</button></span></div></div>`).join('')||'<div class=card>No archived matches yet</div>';
+ return`<div class=card><label>Credit font size (10–20 px)<input type=range id=cs min=10 max=20 value="${(S.site||{}).creditFontSize||12}"></label><button class="btn p" data-a=cs>Save</button></div><div class=card><b>OBS overlay link</b><input readonly onclick=this.select() value="${esc(location.href.replace(/admin.html.*$/,'')+'overlay.html')}"><small>OBS → Add Source → Browser, 1920×1080. Widescreen layout for your match video. Options: ?s=1.3 (size) &lang=hi &bg=green</small></div>`}
+function draw(){if(!F)return;const A=$('#app');$('#so').hidden=!u;
+ if(!u)return A.innerHTML=`<div class=card><button class="btn p big" data-a=in>Sign in with Google</button></div>`;
+ if(!ad)return A.innerHTML=`<div class=card>This account is not an admin yet.<label>Your UID (tap to select)<input readonly onclick=this.select() value="${esc(u.uid)}"></label><small>Paste it into firebase.rules.json in place of PASTE_ADMIN_UID_HERE, publish the rules, then reload this page.</small></div>`;
+ const h=`<div class=row>${TABS.map(([k,l])=>`<button class="btn sm ${tab===k?'p':''}" data-a=tab data-k=${k}>${l}</button>`).join('')}</div>`+body();
+ if(A.dataset.h!==h){A.dataset.h=h;A.innerHTML=h}footer((S.site||{}).creditFontSize)}
+function load(){if(ld)return;ld=1;[['tournament','pub/tournament'],['promo','pub/blogspotPromo'],['site','pub/siteSettings'],['arch','pub/matchArchive'],['req','private/scorerRequests'],['sc','private/scorers']].forEach(([k,p])=>F.onValue(R(p),s=>{S[k]=s.val()||{};draw()}))}
+const done=()=>alert('Saved ✓'),err=e=>alert(e.message);
+const acts={
+ in:()=>F.signInWithPopup(F.auth,new F.GoogleAuthProvider()).catch(err),
+ tab(d){tab=d.k;draw()},
+ save(d){const o={};for(const[f,,ty]of FLD[d.k]){const e=document.getElementById(d.k+'_'+f);o[f]=ty==='b'?e.checked:ty==='n'?+e.value:e.value}F.update(R(d.p),o).then(done,err)},
+ async ok(d){const r=S.req[d.id];await F.set(R('private/scorers/'+d.id),{name:r.name,email:r.email}).catch(err);F.remove(R('private/scorerRequests/'+d.id)).catch(err)},
+ no:d=>F.remove(R('private/scorerRequests/'+d.id)).catch(err),
+ rv:d=>confirm('Revoke this scorer?')&&F.remove(R('private/scorers/'+d.id)).catch(err),
+ sd:d=>F.runTransaction(R('pub/tournament/groups/'+d.g+'/teams/'+d.i+'/'+d.f),v=>Math.max(0,(v||0)+(+d.d))).catch(err),
+ ga(){const n=prompt('Group name (e.g. Pool A)');if(n)F.push(R('pub/tournament/groups'),{name:n}).catch(err)},
+ gr(d){const n=prompt('Rename group',S.tournament.groups[d.g].name);if(n)F.update(R('pub/tournament/groups/'+d.g),{name:n}).catch(err)},
+ gd:d=>confirm('Delete this group and its teams?')&&F.remove(R('pub/tournament/groups/'+d.g)).catch(err),
+ ta(d){const n=prompt('Team name');if(n)F.push(R('pub/tournament/groups/'+d.g+'/teams'),{name:n,played:0,won:0,lost:0,setsWon:0,setsLost:0,points:0}).catch(err)},
+ tr(d){const n=prompt('Rename team',S.tournament.groups[d.g].teams[d.i].name);if(n)F.update(R('pub/tournament/groups/'+d.g+'/teams/'+d.i),{name:n}).catch(err)},
+ tx:d=>confirm('Remove this team?')&&F.remove(R('pub/tournament/groups/'+d.g+'/teams/'+d.i)).catch(err),
+ fa(){const f=fp();if(f)F.push(R('pub/tournament/nextFixtures'),{...f,order:Date.now()}).catch(err)},
+ fe(d){const f=fp(S.tournament.nextFixtures[d.id]);if(f)F.update(R('pub/tournament/nextFixtures/'+d.id),f).catch(err)},
+ fx:d=>F.remove(R('pub/tournament/nextFixtures/'+d.id)).catch(err),
+ fu(d){const a=fixSorted(),i=a.findIndex(x=>x[0]===d.id),j=i+(+d.d);if(j<0||j>=a.length)return;[a[i],a[j]]=[a[j],a[i]];const o={};a.forEach((x,k)=>{o[x[0]+'/order']=k});F.update(R('pub/tournament/nextFixtures'),o).catch(err)},
+ fl(d){const f=S.tournament.nextFixtures[d.id];localStorage.vbLoad=JSON.stringify({teamA:f.teamA,teamB:f.teamB,label:f.matchLabel});location.href='scorer.html'},
+ del:d=>confirm('Delete this match?')&&F.remove(R('pub/matchArchive/'+d.id)).catch(err),
+ ren(d){const r=S.arch[d.id],a=prompt('Team A',r.teamA),b=prompt('Team B',r.teamB);if(!(a&&b))return;
+  const sc=prompt('Set scores, e.g. 25-21,22-25,15-11',Object.values(r.setHistory||{}).map(x=>x.a+'-'+x.b).join(',')),o={teamA:a,teamB:b};
+  if(sc){const h=sc.split(',').map((x,i)=>{const[p,q]=x.split('-').map(Number);return{set:i+1,a:p,b:q}});
+   if(h.some(x=>isNaN(x.a)||isNaN(x.b)))return alert('Use the format 25-21,22-25');
+   o.setHistory=h;o.setsA=h.filter(x=>x.a>x.b).length;o.setsB=h.length-o.setsA}
+  o.winner=(o.setsA==null?r.setsA:o.setsA)>(o.setsB==null?r.setsB:o.setsB)?a:b;
+  F.update(R('pub/matchArchive/'+d.id),o).catch(err)},
+ cs:()=>F.set(R('pub/siteSettings/creditFontSize'),+$('#cs').value).then(done,err)
+};
+$('#app').onclick=e=>{const b=e.target.closest('[data-a]');if(b)acts[b.dataset.a](b.dataset)};
+fb(1).then(f=>{F=f;$('#so').onclick=()=>F.signOut(F.auth);
+ F.onAuthStateChanged(F.auth,x=>{u=x;ad=0;if(!u)return draw();
+  F.set(R('private/admins/'+u.uid),true).catch(()=>{});   // only succeeds for the admin UID set in firebase.rules.json
+  F.onValue(R('private/admins/'+u.uid),s=>{ad=s.exists();if(ad)load();draw()})})
+}).catch(x=>{$('#app').innerHTML='<div class=card>⚠ '+esc(x.message)+'</div>'});
+</script></body></html>

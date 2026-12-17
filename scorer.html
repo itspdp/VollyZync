@@ -1,0 +1,77 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Scorer</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel=stylesheet><link rel=stylesheet href=styles.css></head><body>
+<div class=bar><b id=ttl>🏐</b><span class=row><span id=cn class=badge>…</span><span id=lg></span><button class="btn sm" id=so hidden>⎋</button></span></div>
+<main id=app></main><footer class=cr></footer>
+<script type=module>
+import{fb,t,lang,langBtn,esc,footer,info,need,won,now}from'./config.js';
+let F,u,a,sc,rq,tour,m,fs,flip=0,undo=JSON.parse(localStorage.vbUndo||'[]');
+const $=s=>document.querySelector(s),R=p=>F.ref(F.db,p),cl=o=>JSON.parse(JSON.stringify(o));
+const REAS=[['Timeout','टाइमआउट'],['Set Break','सेट ब्रेक'],['Drinks Break','पानी ब्रेक'],['Sponsor Break','स्पॉन्सर ब्रेक'],['Short Delay','थोड़ी देर']];
+const err=e=>alert(e.message);
+// save state; every save (except undo/start) pushes a snapshot -> 30-step undo, kept in localStorage too
+function sv(n,ns){if(!ns&&m&&m.status&&m.status!=='IDLE'){undo.push(JSON.stringify(m));undo=undo.slice(-30);localStorage.vbUndo=JSON.stringify(undo)}
+ n.controller={uid:u.uid,name:u.displayName||'Scorer',ts:now()};n.lastUpdated=now();n.currentSet=(n.setHistory||[]).length+1;return F.set(R('pub/liveMatch'),n).catch(err)}
+const opt=(arr,d)=>arr.map(x=>`<option ${x==d?'selected':''}>${x}`).join('');
+const LD=()=>{try{return JSON.parse(localStorage.vbLoad||'{}')}catch(e){return{}}};   // fixture sent from Admin ("Load into Scorer")
+const setup=()=>`<div class=card><h3>${t('start')}</h3><input id=na placeholder="${t('teamA')}" value="${esc(LD().teamA)}"><input id=nb placeholder="${t('teamB')}" value="${esc(LD().teamB)}"><input id=lb placeholder="${t('label')}" value="${esc(LD().label)}"><div class=row><input type=color id=ca value=#1d4ed8 style=flex:1><input type=color id=cb value=#dc2626 style=flex:1></div><label>${t('nsets')}<select id=ns>${opt([1,3,5],tour.defTotalSets||3)}</select></label><label>${t('pts')}<select id=np>${opt([15,21,25],tour.defSetPoints||25)}</select></label><label>${t('dec')}<select id=nd>${opt([15,25],tour.defDecPoints||15)}</select></label><label class=row>${t('w2')}<input type=checkbox id=w2 checked></label><label>${t('serve')}<select id=sv><option value=A>A<option value=B>B</select></label><button class="btn p big" data-a=go>${t('start')}</button></div>`;
+function cons(){const i=info(m),s=m.status,O=['A','B'];if(flip)O.reverse();
+ const side=k=>{const x=m['team'+k];return`<button class=tap style="--c:${esc(x.color)}" data-a=pt data-k=${k} ${s==='LIVE'?'':'disabled'}><span>${esc(x.name)}${m.serving===k?' 🏐':''}</span><b>${x.score}</b><small style=color:#fffc>${t('sets')} ${x.sets}</small></button>`};
+ const bd=(i.mp?`<span class="badge hot">${t('mp')}</span>`:i.sp?`<span class="badge hot">${t('sp')}</span>`:'')+(i.deuce?`<span class=badge>${t('deuce')}</span>`:'')+(i.sw?`<span class=badge>${t('sw')}</span>`:'');
+ const to=k=>{const x=m['team'+k],l=x.timeoutsLeft==null?2:x.timeoutsLeft;return`<button class=btn data-a=to data-k=${k} ${s==='LIVE'&&l>0?'':'disabled'}>${t('timeout')} ${esc(x.name)} (${l})</button>`};
+ let c;
+ if(s==='LIVE')c=`<div class=row>${REAS.map(r=>`<button class="btn sm" data-a=pause data-r="${r[0]}">⏸ ${lang()==='hi'?r[1]:r[0]}</button>`).join('')}</div>`;
+ else if(s==='PAUSED')c=`<button class="btn p big" data-a=resume>▶ ${t('resume')}</button>`;
+ else if(s==='SET_WON')c=`<b>${t('setWon')}</b><button class="btn p big" data-a=cf>${t('confirmSet')}</button>`;
+ else if(s==='SET_BREAK')c=`<button class="btn p big" data-a=nx>${t('nextSet')}</button>`;
+ else c=`<b>${t('matchWon')}</b><button class="btn p big" data-a=fin>${t('finish')}</button>`;
+ return`<div class=card><div class=row><small>${esc(m.matchLabel||'')} · ${t('set')} ${(m.setHistory||[]).length+1}/${m.totalSets}</small><span id=tc class=badge>${s}</span></div><div class=vs>${O.map(side).join('')}</div><div class=row>${bd}</div></div><div class=card>${c}</div><div class=card><div class=row>${to('A')}${to('B')}</div><div class=row><button class="btn sm" data-a=ss>${t('swServe')}</button><button class="btn sm" data-a=fl>${t('flip')}</button><button class="btn sm" data-a=ud ${undo.length?'':'disabled'}>↶ ${t('undo')}</button><button class="btn sm" data-a=ed>${t('edit')}</button></div></div>`}
+function draw(){if(!F)return;const A=$('#app');$('#ttl').textContent='🏐 '+((tour&&tour.title)||'');$('#so').hidden=!u;let h;
+ if(!u)h=`<div class=card><button class="btn p big" data-a=in>${t('signin')}</button></div>`;
+ else if(!(a||sc))h=rq?`<div class=card>${t('pending')}</div>`:`<div class=card><h3>${t('reqTitle')}</h3><input id=nm placeholder="${t('name')}" value="${esc(u.displayName)}"><button class="btn p" data-a=req>${t('reqBtn')}</button></div>`;
+ else if(!tour||!tour.title)h=`<div class=card>${t('noTour')}${a?`<a class="btn p" href=admin.html>${t('admin')}</a>`:''}</div>`;
+ else h=m&&m.status&&m.status!=='IDLE'?cons():setup();
+ if(A.dataset.h!==h){A.dataset.h=h;A.innerHTML=h}   // skip identical redraws so open forms keep what was typed
+ footer(fs)}
+const acts={
+ in:()=>F.signInWithPopup(F.auth,new F.GoogleAuthProvider()).catch(err),
+ req:()=>F.set(R('private/scorerRequests/'+u.uid),{name:$('#nm').value||u.email,email:u.email,ts:now()}).catch(err),
+ go(){localStorage.removeItem('vbLoad');const v=i=>$('#'+i).value,tm=(n,c)=>({name:v(n)||'Team',color:v(c),sets:0,score:0,timeoutsLeft:2});
+  sv({status:'LIVE',pauseReason:'',pauseTimerEndsAt:0,matchLabel:v('lb'),totalSets:+v('ns'),regularSetPoints:+v('np'),decidingSetPoints:+v('nd'),winBy2:$('#w2').checked,serving:v('sv'),setServe:v('sv'),activeTimeout:{team:null,endsAt:0},teamA:tm('na','ca'),teamB:tm('nb','cb'),setHistory:[]},1);undo=[];localStorage.vbUndo='[]'},
+ pt(d){if(m.status!=='LIVE')return;navigator.vibrate&&navigator.vibrate(25);const n=cl(m),k=d.k,o=k==='A'?'B':'A';n['team'+k].score++;n.serving=k;
+  if(won(n['team'+k].score,n['team'+o].score,n))n.status='SET_WON';sv(n)},   // set is only closed after the scorer confirms
+ to(d){const n=cl(m),x=n['team'+d.k];if(!(x.timeoutsLeft>0))return;x.timeoutsLeft--;n.activeTimeout={team:d.k,endsAt:now()+30000};sv(n)},
+ pause(d){const n=cl(m);n.status='PAUSED';n.pauseReason=d.r;sv(n)},
+ resume(){const n=cl(m);n.status='LIVE';n.pauseReason='';sv(n)},
+ ss(){const n=cl(m);n.serving=n.serving==='A'?'B':'A';sv(n)},
+ fl(){flip=!flip;draw()},
+ cf(){const n=cl(m),A=n.teamA,B=n.teamB,h=n.setHistory||[];h.push({set:h.length+1,a:A.score,b:B.score});n.setHistory=h;(A.score>B.score?A:B).sets++;A.score=B.score=0;A.timeoutsLeft=B.timeoutsLeft=2;
+  n.serving=n.setServe=n.setServe==='A'?'B':'A';n.status=Math.max(A.sets,B.sets)>=need(n)?'MATCH_END':'SET_BREAK';n.pauseReason=n.status==='SET_BREAK'?'Set Break':'';sv(n)},
+ nx(){const n=cl(m);n.status='LIVE';n.pauseReason='';sv(n)},
+ ud(){const s=undo.pop();localStorage.vbUndo=JSON.stringify(undo);if(s)sv(JSON.parse(s),1)},
+ ed(){const n=cl(m);let p=prompt('Total sets (odd number)',n.totalSets);if(p&&+p%2===1&&+p>0)n.totalSets=+p;
+  p=prompt('Team A',n.teamA.name);if(p)n.teamA.name=p;p=prompt('Team B',n.teamB.name);if(p)n.teamB.name=p;
+  p=prompt('Deciding set points',n.decidingSetPoints);if(+p>0)n.decidingSetPoints=+p;p=prompt('Win by 2? 1=yes 0=no',n.winBy2?1:0);if(p!==null)n.winBy2=p==='1';
+  const mx=Math.max(n.teamA.sets,n.teamB.sets);   // totalSets edits only re-derive status, setHistory is never touched
+  if(mx>=need(n)&&n.status!=='SET_WON')n.status='MATCH_END';else if(n.status==='MATCH_END'&&mx<need(n)){n.status='SET_BREAK';n.pauseReason='Set Break'}sv(n)},
+ async fin(){const A=m.teamA,B=m.teamB;await F.set(R('pub/matchArchive/match_'+now()),{matchLabel:m.matchLabel||'',teamA:A.name,teamB:B.name,setsA:A.sets,setsB:B.sets,winner:A.sets>B.sets?A.name:B.name,setHistory:m.setHistory||[],completedAt:now()}).catch(err);
+  undo=[];localStorage.vbUndo='[]';F.set(R('pub/liveMatch'),{status:'IDLE',lastUpdated:now()}).catch(err)}
+};
+const GUARD=['pt','to','pause','resume','ss','cf','nx','ed','fin','ud'];
+$('#app').onclick=e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const c=m&&m.controller;
+ if(GUARD.includes(b.dataset.a)&&c&&c.uid!==u.uid&&now()-c.ts<60000&&!confirm(c.name+' is scoring this match right now. Take over?'))return;
+ acts[b.dataset.a](b.dataset)};
+$('#lg').append(langBtn(draw));
+fb(1).then(f=>{F=f;$('#so').onclick=()=>F.signOut(F.auth);
+ F.onAuthStateChanged(F.auth,x=>{u=x;a=sc=rq=0;if(!u)return draw();
+  const w=(p,fn)=>F.onValue(R(p+u.uid),s=>{fn(s.exists());draw()});
+  w('private/admins/',v=>a=v);w('private/scorers/',v=>sc=v);w('private/scorerRequests/',v=>rq=v);
+  if(u.emailVerified)F.set(R('private/admins/'+u.uid),true).catch(()=>{})});   // succeeds only for the admin UID set in the rules
+ F.onValue(R('.info/connected'),s=>{$('#cn').textContent=s.val()?'● Online':'○ Reconnecting…'});
+ F.onValue(R('pub/tournament'),s=>{tour=s.val()||{};draw()});
+ F.onValue(R('pub/siteSettings/creditFontSize'),s=>{fs=s.val();footer(fs)});
+ F.onValue(R('pub/liveMatch'),s=>{m=s.val();if(m)m.setHistory=m.setHistory||[];draw()});
+ setInterval(()=>{const e=$('#tc');if(!m||!m.activeTimeout||!m.activeTimeout.team)return;const l=Math.ceil((m.activeTimeout.endsAt-now())/1000);
+  if(e&&l>0)e.textContent='⏱ '+l+'s';if(l<=-1&&u&&(a||sc)){const n=cl(m);n.activeTimeout={team:null,endsAt:0};sv(n,1)}},1000);
+ const wl=()=>navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});wl();document.addEventListener('visibilitychange',()=>!document.hidden&&wl());
+}).catch(x=>{$('#app').innerHTML='<div class=card>⚠ '+esc(x.message)+'</div>'});
+</script></body></html>

@@ -1,0 +1,28 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Volleyball Live</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel=stylesheet><link rel=stylesheet href=styles.css></head><body>
+<div class=bar><b id=ttl>🏐</b><span class=row><span id=lg></span><button class="btn sm" id=sh></button></span></div>
+<main><div id=hero></div><div class=tabs id=tb></div><div id=body class=grid></div></main><footer class=cr></footer>
+<script type=module>
+import{fb,t,langBtn,esc,footer,info,now}from'./config.js';
+const S={},$=i=>document.getElementById(i);let tab='r';
+const pills=h=>Object.values(h||{}).map(s=>`<span class=pill>S${s.set}: ${s.a}-${s.b}</span>`).join('');
+function hero(){const m=S.liveMatch;if(!m||!m.teamA||m.status==='IDLE')return`<div class=card><span class=badge>${t('idle')}</span></div>`;
+ const i=info(m),p=m.status==='PAUSED'||m.status==='SET_BREAK',tl=m.activeTimeout&&m.activeTimeout.team?Math.ceil((m.activeTimeout.endsAt-now())/1000):0;
+ const tm=(x,k)=>{const l=x.timeoutsLeft==null?2:x.timeoutsLeft;return`<div class=team style="--c:${esc(x.color)}"><div>${esc(x.name)}${m.serving===k?' 🏐':''}</div><div class=score>${x.score}</div><small>${t('sets')} ${x.sets} · ${'●'.repeat(l)}${'○'.repeat(2-l)}</small></div>`};
+ return`<div class=card><div class=row><span class="badge ${p?'':'live'}">${p?t('paused')+(m.pauseReason?' · '+esc(m.pauseReason):''):t('live')}</span><small>${esc(m.matchLabel||'')} ${t('set')} ${m.currentSet}/${m.totalSets}</small></div><div class=vs>${tm(m.teamA,'A')}${tm(m.teamB,'B')}</div><div class=row>${i.mp?`<b class=alert>${t('mp')}</b>`:i.sp?`<b class=alert>${t('sp')}</b>`:''}${i.deuce?`<b class=alert>${t('deuce')}</b>`:''}${tl>0?`<b>⏱ ${tl}s ${t('timeout')}</b>`:''}</div><div class=pills>${pills(m.setHistory)}</div></div>`}
+const results=()=>Object.values(S.matchArchive||{}).sort((x,y)=>y.completedAt-x.completedAt).map(a=>`<div class=card><div class=row><b>${esc(a.teamA)} vs ${esc(a.teamB)}</b><b>${a.setsA} - ${a.setsB}</b></div><small>${esc(a.matchLabel||'')} ${t('winner')}: <b>${esc(a.winner)}</b></small><div class=pills>${pills(a.setHistory)}</div></div>`).join('')||'<p class=mut>—</p>';
+const table=()=>Object.values((S.tournament||{}).groups||{}).map(g=>{const r=Object.values(g.teams||{}).sort((x,y)=>y.points-x.points||(y.setsWon-y.setsLost)-(x.setsWon-x.setsLost));
+ return`<div class=card><b>${esc(g.name)}</b><div class=scroll><table><tr><th>#<th>Team<th>P<th>W<th>L<th>${t('sets')}<th>Pts</tr>${r.map((x,i)=>`<tr><td>${i+1}<td>${esc(x.name)}<td>${x.played}<td>${x.won}<td>${x.lost}<td>${x.setsWon}-${x.setsLost}<td><b>${x.points}</b></tr>`).join('')}</table></div></div>`}).join('')||'<p class=mut>—</p>';
+const fixtures=()=>Object.values((S.tournament||{}).nextFixtures||{}).sort((x,y)=>(x.order||0)-(y.order||0)).map(f=>`<div class=card><div class=row><b>${esc(f.teamA)} vs ${esc(f.teamB)}</b><span class=badge>${esc(f.time||'')}</span></div><small>${esc(f.matchLabel||'')} ${esc(f.note||'')}</small></div>`).join('')||'<p class=mut>—</p>';
+function paint(){$('ttl').textContent='🏐 '+((S.tournament||{}).title||'Volleyball Live');$('sh').textContent='↗ '+t('share');
+ $('tb').innerHTML=[['r','results'],['t','table'],['f','fix']].map(([k,l])=>`<button class="btn sm ${tab===k?'p':''}" data-t=${k}>${t(l)}</button>`).join('');
+ $('hero').innerHTML=hero();$('body').innerHTML=tab==='r'?results():tab==='t'?table():fixtures();footer((S.siteSettings||{}).creditFontSize)}
+$('tb').onclick=e=>{const b=e.target.closest('[data-t]');if(b){tab=b.dataset.t;paint()}};
+$('lg').append(langBtn(paint));
+$('sh').onclick=async()=>{try{navigator.share?await navigator.share({title:document.title,url:location.href}):(await navigator.clipboard.writeText(location.href),alert('Link copied'))}catch(e){}};
+fb().then(f=>{   // one connection, three child listeners + site settings
+ for(const k of['liveMatch','matchArchive','tournament','siteSettings'])f.onValue(f.ref(f.db,'pub/'+k),s=>{S[k]=s.val();paint()});
+ document.addEventListener('visibilitychange',()=>document.hidden?f.goOffline(f.db):f.goOnline(f.db));   // free the connection slot when the tab is hidden
+ setInterval(()=>{$('hero').innerHTML=hero()},1000);paint()
+}).catch(x=>{document.body.innerHTML='<p style="padding:16px">⚠ '+esc(x.message)+'</p>'});
+</script></body></html>
