@@ -1,0 +1,21 @@
+/* v2 additions on top of styles.css: min 14px labels, 48px targets, 4.5:1 contrast, reduced motion */
+:root{--m:#475569}
+@media(prefers-color-scheme:dark){:root{--p:#3f6fe3;--m:#a3b0c4}}
+label{font-size:.9rem}.badge,.pill{font-size:.9rem}.btn.sm{min-height:48px}.alert{color:#b45309;font-weight:800}
+.bar a{color:inherit;text-decoration:none;font-weight:800;font-size:1.2rem}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:0;margin:0 0 8px}.tabs .btn{flex:none}.btn.on{background:var(--p);color:#fff}
+.warn{color:#b45309;font-weight:700}textarea{width:100%;padding:12px;border-radius:14px;border:1px solid var(--l);background:var(--bg);color:var(--t);font:inherit}
+:focus-visible{outline:3px solid var(--p);outline-offset:2px}
+.tap b{font-size:clamp(5rem,26vw,9rem)}.score{font-size:clamp(4rem,18vw,7rem)}
+.tap{transition:transform .15s cubic-bezier(.34,1.56,.64,1)}
+dialog.sheet{border:0;border-radius:28px;padding:20px;width:min(92vw,440px);background:var(--s);color:var(--t);box-shadow:0 8px 40px #0006}
+dialog.sheet::backdrop{background:#0008}dialog.sheet form{display:grid;gap:12px}dialog.sheet .row{justify-content:flex-end}
+.snack{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1e293b;color:#fff;border-radius:16px;padding:8px 8px 8px 18px;display:flex;gap:12px;align-items:center;z-index:99;max-width:92vw}
+.snack .btn{background:#334155;color:#ffd166;min-height:44px}
+.won{text-align:center;gap:8px;background:var(--p);color:#fff;border-radius:32px}
+.won h1{font-size:clamp(2.5rem,9vw,4rem);margin:0}.won .wn{font-size:clamp(1.6rem,6vw,2.6rem);font-weight:800}
+.won .fs{font-size:clamp(5rem,22vw,9rem);font-weight:800;line-height:1}.won .pill{background:#fff3;color:#fff}
+.won .btn{min-height:72px;font-size:1.25rem}.won .btn.p{background:#fff;color:#1d4ed8}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.ban img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px}.tick{overflow:hidden;white-space:nowrap;font-weight:700;margin:0 0 10px}.tick span{display:inline-block;padding-left:100%;animation:tk 28s linear infinite}@keyframes tk{to{transform:translateX(-100%)}}
+@media(prefers-reduced-motion:reduce){.tick{white-space:normal}.tick span{padding:0}}

@@ -1,0 +1,12 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Volleyball Live</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel=stylesheet><link rel=stylesheet href=styles.css><link rel=stylesheet href=v2.css></head><body>
+<div class=bar><b id=ttl>🏐</b><span class=row><small id=dl></small><span id=lg></span><button class="btn sm" id=sh>↗</button></span></div>
+<main><div id=hero aria-live=polite></div><div id=pr></div><div class=tabs id=tb></div><div id=bd class=grid></div></main><footer class=cr></footer>
+<script type=module>
+import{T,langBtn,footer,toast}from'./v2.js';import{mount}from'./view.js';
+const id=new URLSearchParams(location.search).get('t');
+if(!id)document.querySelector('main').innerHTML=`<p style="padding:16px">${T('nolink')}</p>`;
+else{const paint=mount(document,id,m=>{document.getElementById('ttl').textContent='🏐 '+m.name;document.title=m.name});
+ document.getElementById('lg').append(langBtn(paint));footer();
+ document.getElementById('sh').onclick=async()=>{try{navigator.share?await navigator.share({title:document.title,url:location.href}):(await navigator.clipboard.writeText(location.href),toast(T('copied')))}catch(e){}}}
+</script></body></html>
