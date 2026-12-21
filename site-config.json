@@ -57,7 +57,7 @@
       {
         "icon": "mail",
         "label": "Email",
-        "url": "thegeekchamp@gmail.com"
+        "url": "mailto:thegeekchamp@gmail.com"
       },
       {
         "icon": "github",
