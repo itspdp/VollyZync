@@ -1,4 +1,4 @@
-import{esc,now,T,info,table}from'./v2.js';
+import{esc,now,T,info,table}from'./lib.js';
 const pills=h=>Object.values(h||{}).map((s,i)=>`<span class=pill>S${i+1}: ${s[0]}-${s[1]}</span>`).join(''),
  hs=u=>/^https:\/\//.test(u||'')?esc(u):'';
 export const TABS=[['r','res'],['t','tbl'],['f','nxt']];

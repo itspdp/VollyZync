@@ -2,7 +2,7 @@
 // Free plan allows 100 live connections, so only a share of viewers stream; the rest poll the tiny live node.
 const SHARE=0.12;            // fraction of viewers that stream (about 85 of 700, keeps ~15 connections free for scorers and OBS)
 export async function watch(tid,cb,mode=()=>{},o={}){
- const cfg=await(await fetch(new URL('firebase-config.json',import.meta.url))).json(),B=cfg.databaseURL.replace(/\/$/,'')+'/v2/pub/'+tid;
+ const cfg=await(await fetch(new URL('firebase-config.json',import.meta.url))).json(),B=cfg.databaseURL.replace(/\/$/,'')+'/pub/'+tid;
  let D={},es=null,tm=0,full=0,hid=0;const stream=o.stream||Math.random()<SHARE;
  const put=(p,v)=>{const k=p.split('/').filter(Boolean);if(!k.length)D=v||{};else{let n=D;for(const x of k.slice(0,-1)){if(typeof n[x]!=='object'||!n[x])n[x]={};n=n[x]}if(v===null)delete n[k[k.length-1]];else n[k[k.length-1]]=v}cb(D)};
  const poll=()=>{es=null;mode('poll');const tick=async()=>{if(hid)return;try{if(Date.now()-full>30000){full=Date.now();D=await(await fetch(B+'.json',{cache:'no-store'})).json()||{}}else{const l=await(await fetch(B+'/live.json',{cache:'no-store'})).json();if(l)D.live=l;else delete D.live}cb(D)}catch(e){}
