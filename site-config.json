@@ -51,28 +51,28 @@
     "pollLiveMs": 5000,
     "pollPausedMs": 15000,
     "pollIdleMs": 60000,
-    "creditText": "Powered by VollyZync",
+    "creditText": "Powered by VollyZync (❤️ pdp)",
     "creditFontSize": 13,
     "contactButtons": [
       {
         "icon": "mail",
         "label": "Email",
-        "url": "https://example.com/contact"
+        "url": "thegeekchamp@gmail.com"
       },
       {
         "icon": "github",
         "label": "GitHub",
-        "url": "https://github.com"
+        "url": "https://github.com/itspdp"
       },
       {
         "icon": "whatsapp",
         "label": "WhatsApp",
-        "url": "https://wa.me/"
+        "url": "https://wa.me/+917987942503?text=Hello%20Pranay%21%20%0AHelp%20me%20with%20VollyZync"
       },
       {
         "icon": "instagram",
         "label": "Instagram",
-        "url": "https://instagram.com"
+        "url": "https://instagram.com/itspdp"
       }
     ]
   }
