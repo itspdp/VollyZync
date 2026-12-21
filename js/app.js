@@ -1,15 +1,14 @@
 /**
- * VollyZync v2 — Unified Single-HTML Portal Orchestrator
- * - Dedicated 6-colour + Light/Dark/Outdoor Theme Picker button in Top App Bar
- * - Dynamic WCAG contrast text adaptation
- * - Role-aware Navigation (Bottom Bar / Rail / Drawer) with crisp Material SVG icons
- * - Individual Match URLs (#/t/<slug>/match/<id>)
- * - Chromeless OBS Overlay (#/overlay) & Admin Workspace (#/admin/...) loaded lazily
- *   so Phase 1 runs standalone with zero broken imports and activates Phase 2 automatically.
+ * VollyZync v2.1 — Unified Single-HTML Portal Orchestrator
+ * Fixes & Upgrades:
+ * - Offline banner updates immediately on language toggle & hides cleanly via [hidden]
+ * - Leak-free Account Menu click listener (AbortController)
+ * - Smart Scorer & Organiser navigation even when <tid> is omitted in hash
+ * - Self-service Free Tournament Creation route (#/create)
  */
 import { el, clearNode, applySeedColor, safeImg, m3Icon } from './core/dom.js';
 import { initI18n, t, toggleLang, onLangChange, getLang, setLang } from './core/i18n.js';
-import { initFirebase, session, onSessionChange, getUserRoles, signOutUser, getSiteConfig } from './core/firebase.js';
+import { initFirebase, session, onSessionChange, getUserRoles, getAssignedTournaments, signOutUser, getSiteConfig } from './core/firebase.js';
 import { fetchColdNode } from './core/transport.js';
 import { startRouter, parseHash, navigate } from './core/router.js';
 import { renderFooterCard, renderThemeButton, openModal, emptyState } from './core/ui.js';
@@ -22,6 +21,7 @@ import { mountScorerHome } from './views/scorer/my-matches.js';
 import { mountSetupStepper } from './views/scorer/setup-stepper.js';
 import { mountScorerDeck } from './views/scorer/deck.js';
 import { mountOrganiserWorkspace } from './views/organiser/workspace.js';
+import { mountCreateTournamentView } from './views/organiser/create-tournament.js';
 
 const THEME_MODE_KEY = 'vz_theme_mode_v2';
 const THEME_COLOR_KEY = 'vz_theme_color_v2';
@@ -30,6 +30,7 @@ let siteSettings = {};
 let activeUnmount = null;
 let lastRoute = parseHash(window.location.hash);
 let deferredInstallPrompt = null;
+let accountMenuAbort = null;
 
 function getSavedMode() {
   const m = localStorage.getItem(THEME_MODE_KEY);
@@ -100,6 +101,8 @@ function applySiteBranding(settings) {
 function renderAccountSlot() {
   const slot = document.getElementById('account-slot');
   if (!slot) return;
+  if (accountMenuAbort) accountMenuAbort.abort();
+  accountMenuAbort = new AbortController();
   clearNode(slot);
 
   if (!session.user) {
@@ -127,25 +130,25 @@ function renderAccountSlot() {
       menu.hidden = !open;
       chip.setAttribute('aria-expanded', String(open));
     }
-  }, avatar, el('span', { style: { maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, displayName), '▾');
+  }, avatar, el('span', { style: { maxWidth: '90px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, displayName), '▾');
 
   const closeMenu = () => { menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); };
-  document.addEventListener('click', (e) => { if (!slot.contains(e.target)) closeMenu(); });
+  document.addEventListener('click', (e) => { if (!slot.contains(e.target)) closeMenu(); }, { signal: accountMenuAbort.signal });
   menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenu(); chip.focus(); } });
 
   menu.appendChild(el('div', { class: 'menu-header' },
     el('strong', {}, displayName),
-    el('div', { class: 'label muted' }, roles.admin ? 'Admin' : (session.profile?.status || 'Volunteer'))
+    el('div', { class: 'label muted' }, roles.admin ? 'Super Admin' : (roles.organiser ? 'Organiser' : (roles.scorer ? 'Scorer' : 'Member')))
   ));
 
   menu.appendChild(el('div', { class: 'menu-section-label' }, t('auth.workspace')));
   menu.appendChild(el('a', { class: 'menu-item', href: '#/', onClick: closeMenu }, m3Icon('trophy'), t('nav.tournaments')));
+  menu.appendChild(el('a', { class: 'menu-item', href: '#/create', onClick: closeMenu }, m3Icon('plus'), t('home.createTournament')));
   if (roles.scorer) menu.appendChild(el('a', { class: 'menu-item', href: '#/scorer', onClick: closeMenu }, m3Icon('score'), t('scorer.title')));
   if (roles.organiser) menu.appendChild(el('a', { class: 'menu-item', href: '#/organiser', onClick: closeMenu }, m3Icon('megaphone'), t('org.title')));
   if (roles.admin) menu.appendChild(el('a', { class: 'menu-item', href: '#/admin/tournaments', onClick: closeMenu }, m3Icon('settings'), t('admin.title')));
   menu.appendChild(el('a', { class: 'menu-item', href: '#/me', onClick: closeMenu }, m3Icon('users'), t('auth.profile')));
 
-  // Sign out ONLY through account menu (never bare button)
   menu.appendChild(el('button', {
     type: 'button',
     class: 'menu-item danger',
@@ -154,6 +157,9 @@ function renderAccountSlot() {
 
   slot.append(chip, menu);
 }
+
+const ORG_TABS = new Set(['details', 'teams', 'scorers', 'message', 'ticker', 'prizes', 'banners', 'share']);
+const SCORER_SUBS = new Set(['setup', 'share']);
 
 function getNavItems(route) {
   const [rootSeg, seg1] = route.segments;
@@ -172,7 +178,8 @@ function getNavItems(route) {
     ];
   }
   if (rootSeg === 'scorer' && roles.scorer) {
-    const tidPart = seg1 ? `/${encodeURIComponent(seg1)}` : '';
+    const tid = (seg1 && !SCORER_SUBS.has(seg1)) ? seg1 : (getAssignedTournaments('scorer')[0] || '');
+    const tidPart = tid ? `/${encodeURIComponent(tid)}` : '';
     return [
       { href: `#/scorer${tidPart}`, ico: 'volleyball', label: t('nav.myMatches') },
       { href: `#/scorer${tidPart}/setup`, ico: 'plus', label: t('nav.score') },
@@ -180,12 +187,13 @@ function getNavItems(route) {
     ];
   }
   if (rootSeg === 'organiser' && roles.organiser) {
-    const tidPart = seg1 ? `/${encodeURIComponent(seg1)}` : '';
+    const tid = (seg1 && !ORG_TABS.has(seg1)) ? seg1 : (getAssignedTournaments('organiser')[0] || '');
+    const tidPart = tid ? `/${encodeURIComponent(tid)}` : '';
     return [
-      { href: `#/organiser${tidPart}/message`, ico: 'megaphone', label: t('nav.message') },
-      { href: `#/organiser${tidPart}/ticker`, ico: 'ticker', label: t('nav.ticker') },
-      { href: `#/organiser${tidPart}/prizes`, ico: 'award', label: t('nav.prizes') },
-      { href: `#/organiser${tidPart}/banners`, ico: 'image', label: t('nav.banners') },
+      { href: `#/organiser${tidPart}/details`, ico: 'info', label: t('org.tabDetails') },
+      { href: `#/organiser${tidPart}/teams`, ico: 'users', label: t('nav.teams') },
+      { href: `#/organiser${tidPart}/scorers`, ico: 'shield', label: t('org.tabScorers') },
+      { href: `#/organiser${tidPart}/message`, ico: 'megaphone', label: t('org.tabPromo') },
       { href: `#/organiser${tidPart}/share`, ico: 'share', label: t('nav.shareLink') }
     ];
   }
@@ -198,7 +206,10 @@ function getNavItems(route) {
       { href: `${base}/info`, ico: 'info', label: t('nav.info') }
     ];
   }
-  const items = [{ href: '#/', ico: 'trophy', label: t('nav.tournaments') }];
+  const items = [
+    { href: '#/', ico: 'trophy', label: t('nav.tournaments') },
+    { href: '#/create', ico: 'plus', label: t('home.createTournament') }
+  ];
   if (roles.scorer) items.push({ href: '#/scorer', ico: 'score', label: t('scorer.title') });
   if (roles.organiser) items.push({ href: '#/organiser', ico: 'megaphone', label: t('org.title') });
   if (roles.admin) items.push({ href: '#/admin/tournaments', ico: 'settings', label: t('admin.title') });
@@ -214,47 +225,29 @@ function renderNavigation(route) {
   clearNode(sideNav);
   clearNode(bottomNav);
 
-  if (items.length <= 1) {
-    sideNav.hidden = true;
-    bottomNav.hidden = true;
-    return;
-  }
-
+  if (items.length <= 1) { sideNav.hidden = true; bottomNav.hidden = true; return; }
   sideNav.hidden = false;
   bottomNav.hidden = false;
 
   for (const item of items) {
     const active = currentHash === item.href || (item.href !== '#/' && currentHash.startsWith(item.href + '/'));
-    sideNav.appendChild(el('a', {
-      href: item.href,
-      class: 'side-nav-item',
-      'aria-current': active ? 'page' : null
-    }, m3Icon(item.ico), el('span', {}, item.label)));
+    sideNav.appendChild(el('a', { href: item.href, class: 'side-nav-item', 'aria-current': active ? 'page' : null }, m3Icon(item.ico), el('span', {}, item.label)));
   }
 
   for (const item of items.slice(0, 5)) {
     const active = currentHash === item.href || (item.href !== '#/' && currentHash.startsWith(item.href + '/'));
-    bottomNav.appendChild(el('a', {
-      href: item.href,
-      class: 'bottom-nav-item',
-      'aria-current': active ? 'page' : null
-    }, el('span', { class: 'nav-pill' }, m3Icon(item.ico)), el('span', {}, item.label)));
+    bottomNav.appendChild(el('a', { href: item.href, class: 'bottom-nav-item', 'aria-current': active ? 'page' : null }, el('span', { class: 'nav-pill' }, m3Icon(item.ico)), el('span', {}, item.label)));
   }
 }
 
 async function openTournamentSwitcher() {
   const idx = await fetchColdNode('pub/index', { ttlMs: 30000 }).catch(() => null);
-  const items = idx ? Object.values(idx).filter((x) => x && x.status !== 'draft' && x.status !== 'archived') : [];
+  const items = idx ? Object.values(idx).filter((x) => x && x.approved !== false && x.status !== 'pending_approval' && x.status !== 'draft' && x.status !== 'archived') : [];
   const list = el('div', { class: 'stack-sm' });
   for (const item of items) {
     list.appendChild(el('button', {
-      type: 'button',
-      class: 'btn tonal',
-      style: { justifyContent: 'space-between', width: '100%' },
-      onClick: () => {
-        document.getElementById('app-dialog')?.close();
-        navigate(`#/t/${encodeURIComponent(item.slug)}`);
-      }
+      type: 'button', class: 'btn tonal', style: { justifyContent: 'space-between', width: '100%' },
+      onClick: () => { document.getElementById('app-dialog')?.close(); navigate(`#/t/${encodeURIComponent(item.slug)}`); }
     }, el('span', {}, item.name), el('span', { class: `badge ${item.status}` }, item.status)));
   }
   if (!items.length) list.appendChild(el('p', { class: 'muted' }, t('pub.directoryEmpty')));
@@ -263,16 +256,12 @@ async function openTournamentSwitcher() {
 
 async function renderRoute(route) {
   lastRoute = route;
-  if (typeof activeUnmount === 'function') {
-    activeUnmount();
-    activeUnmount = null;
-  }
+  if (typeof activeUnmount === 'function') { activeUnmount(); activeUnmount = null; }
 
   const shellEl = document.getElementById('app-shell');
   const overlayRoot = document.getElementById('overlay-root');
   const mainEl = document.getElementById('main-content');
 
-  // CHROMELESS OBS OVERLAY MODE (Single unified index.html)
   if (route.segments[0] === 'overlay') {
     document.documentElement.dataset.mode = 'overlay';
     document.documentElement.dataset.bg = route.query.bg === 'green' ? 'green' : 'transparent';
@@ -284,9 +273,7 @@ async function renderRoute(route) {
       activeUnmount = mod.mountObsOverlay(overlayRoot, route.query);
     } catch {
       clearNode(overlayRoot);
-      overlayRoot.appendChild(el('div', { style: { padding: '24px', color: '#fff', background: 'rgba(0,0,0,0.8)', borderRadius: '16px', margin: '24px' } },
-        'Extract Phase 2 ZIP (Part 4) to activate the OBS Broadcast Overlay.'
-      ));
+      overlayRoot.appendChild(el('div', { style: { padding: '24px', color: '#fff', background: 'rgba(0,0,0,0.8)', borderRadius: '16px', margin: '24px' } }, 'Overlay module missing.'));
     }
     return;
   }
@@ -305,31 +292,32 @@ async function renderRoute(route) {
   const [seg0, seg1, seg2, seg3] = route.segments;
   const roles = getUserRoles();
 
-  if (!seg0) {
-    activeUnmount = mountDirectoryView(mainEl);
+  if (!seg0) { activeUnmount = mountDirectoryView(mainEl); return; }
+
+  if (seg0 === 'create') {
+    activeUnmount = mountCreateTournamentView(mainEl, { siteSettings });
     return;
   }
 
   if (seg0 === 't' && seg1) {
-    if (seg2 === 'match' && seg3) {
-      activeUnmount = mountMatchView(mainEl, { slug: seg1, matchId: seg3, siteSettings });
-    } else {
-      activeUnmount = mountTournamentView(mainEl, { slug: seg1, tab: seg2 || 'live', siteSettings });
-    }
+    if (seg2 === 'match' && seg3) activeUnmount = mountMatchView(mainEl, { slug: seg1, matchId: seg3, siteSettings });
+    else activeUnmount = mountTournamentView(mainEl, { slug: seg1, tab: seg2 || 'live', siteSettings });
     return;
   }
 
-  if (seg0 === 'register' || seg0 === 'me') {
-    activeUnmount = mountAuthView(mainEl);
-    return;
-  }
+  if (seg0 === 'register' || seg0 === 'me') { activeUnmount = mountAuthView(mainEl); return; }
 
   if (seg0 === 'scorer') {
-    if (!session.user || !roles.scorer) {
-      activeUnmount = mountAuthView(mainEl);
-      return;
-    }
-    if (seg1 && seg2 === 'setup') {
+    if (!session.user || !roles.scorer) { activeUnmount = mountAuthView(mainEl); return; }
+    // Handle missing <tid> cleanly when clicking bottom/side nav!
+    const fallbackTid = getAssignedTournaments('scorer')[0] || '';
+    if (seg1 === 'setup') {
+      activeUnmount = fallbackTid
+        ? mountSetupStepper(mainEl, { tid: fallbackTid, fixId: route.query.fix || '' })
+        : mountScorerHome(mainEl, { activeTid: '', section: 'matches' });
+    } else if (seg1 === 'share') {
+      activeUnmount = mountScorerHome(mainEl, { activeTid: fallbackTid, section: 'share' });
+    } else if (seg1 && seg2 === 'setup') {
       activeUnmount = mountSetupStepper(mainEl, { tid: seg1, fixId: route.query.fix || '' });
     } else if (seg1 && seg2 === 'court' && seg3) {
       activeUnmount = mountScorerDeck(mainEl, { tid: seg1, court: seg3, onToggleOutdoor: toggleOutdoorTheme });
@@ -342,19 +330,18 @@ async function renderRoute(route) {
   }
 
   if (seg0 === 'organiser') {
-    if (!session.user || !roles.organiser) {
-      activeUnmount = mountAuthView(mainEl);
-      return;
+    if (!session.user || !roles.organiser) { activeUnmount = mountAuthView(mainEl); return; }
+    // Handle missing <tid> cleanly when clicking bottom/side nav!
+    if (seg1 && ORG_TABS.has(seg1)) {
+      activeUnmount = mountOrganiserWorkspace(mainEl, { activeTid: '', tab: seg1, siteSettings });
+    } else {
+      activeUnmount = mountOrganiserWorkspace(mainEl, { activeTid: seg1 || '', tab: seg2 || 'details', siteSettings });
     }
-    activeUnmount = mountOrganiserWorkspace(mainEl, { activeTid: seg1 || '', tab: seg2 || 'message' });
     return;
   }
 
   if (seg0 === 'admin') {
-    if (!session.user || !roles.admin) {
-      activeUnmount = mountAuthView(mainEl);
-      return;
-    }
+    if (!session.user || !roles.admin) { activeUnmount = mountAuthView(mainEl); return; }
     try {
       const mod = await import('./views/admin/admin-shell.js');
       activeUnmount = mod.mountAdminShell(mainEl, {
@@ -365,12 +352,7 @@ async function renderRoute(route) {
       });
     } catch {
       clearNode(mainEl);
-      mainEl.appendChild(emptyState({
-        title: 'Admin Workspace (Phase 2)',
-        subtitle: 'Phase 1 core, Public, Scorer, and Organiser modules are live! Extract Phase 2 ZIP (Part 3) into this folder to activate the Admin Control Center.',
-        actionLabel: t('nav.tournaments'),
-        onAction: () => navigate('#/')
-      }));
+      mainEl.appendChild(emptyState({ title: 'Admin Workspace', subtitle: 'Extract Part 3 ZIP to load Admin modules.' }));
     }
     return;
   }
@@ -378,7 +360,6 @@ async function renderRoute(route) {
   navigate('#/');
 }
 
-// ==================== App Bootstrap ====================
 (async function boot() {
   applyThemeMode(getSavedMode());
 
@@ -386,7 +367,7 @@ async function renderRoute(route) {
   const syncOffline = () => {
     if (!offlineBanner) return;
     offlineBanner.hidden = navigator.onLine;
-    offlineBanner.textContent = t('app.offline');
+    offlineBanner.textContent = navigator.onLine ? '' : t('app.offline');
   };
   window.addEventListener('online', syncOffline);
   window.addEventListener('offline', syncOffline);
@@ -398,10 +379,7 @@ async function renderRoute(route) {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
-    if (installBtn) {
-      installBtn.hidden = false;
-      installBtn.textContent = t('app.install');
-    }
+    if (installBtn) { installBtn.hidden = false; installBtn.textContent = t('app.install'); }
   });
   installBtn?.addEventListener('click', async () => {
     if (!deferredInstallPrompt) return;
@@ -423,21 +401,12 @@ async function renderRoute(route) {
 
   onLangChange(() => {
     applySiteBranding(siteSettings);
+    syncOffline();
     renderRoute(lastRoute);
   });
 
-  let prevApproved = getUserRoles().approved;
   onSessionChange(() => {
-    const roles = getUserRoles();
     renderAccountSlot();
-    if (!prevApproved && roles.approved && (lastRoute.segments[0] === 'register' || lastRoute.segments[0] === 'me')) {
-      prevApproved = true;
-      if (roles.admin) navigate('#/admin/tournaments');
-      else if (roles.scorer) navigate('#/scorer');
-      else if (roles.organiser) navigate('#/organiser');
-      return;
-    }
-    prevApproved = roles.approved;
     renderRoute(lastRoute);
   });
 

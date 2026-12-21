@@ -250,3 +250,6 @@ html[data-mode="overlay"][data-bg="green"],
 html[data-mode="overlay"][data-bg="green"] body {
   background: #00b140 !important;
 }
+
+/* Enforce HTML hidden attribute across all flex/grid components */
+[hidden] { display: none !important; }

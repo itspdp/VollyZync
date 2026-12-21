@@ -1,39 +1,49 @@
 /**
  * Public Tournament Page (#/t/<slug>[/results|table|fixtures|info]).
- * - Supports Tournament Poster (10-day expiry)
- * - Supports Group-wise AND No-Group standings cleanly
- * - Links every fixture and result to its own dedicated Match URL (#/t/<slug>/match/<id>)
+ * - Preview banner if pending Admin approval (visible to owner/admin)
+ * - Public 3 Committee Contacts (WhatsApp + Call buttons) & 1000-char Description
+ * - Self-service "Apply as Scorer" card (approved by tournament Organiser or Admin)
+ * - Bottom "Create Your Own Tournament FREE" promotional CTA card
  */
-import { el, clearNode, safeImg, safeUrl, m3Icon } from '../../core/dom.js';
+import { el, clearNode, safeImg, safeUrl, m3Icon, buildWhatsappUrl, sanitizePhoneDigits } from '../../core/dom.js';
 import { resolveImageRef } from '../../core/media.js';
 import { t, getLang } from '../../core/i18n.js';
 import { fetchColdNode, subscribeLiveNode } from '../../core/transport.js';
+import { session, dbSet, dbWatch, signInWithGoogle } from '../../core/firebase.js';
 import { computeStandings } from '../../engine/engine.js';
-import { emptyState, showSnackbar } from '../../core/ui.js';
+import { emptyState, showSnackbar, openSupportCard, openModal } from '../../core/ui.js';
 import { createLiveHero } from './live-hero.js';
 import { navigate } from '../../core/router.js';
+
+export function buildFreePromoBanner() {
+  return el('section', { class: 'free-promo-banner', 'aria-label': 'Create your own free tournament' },
+    el('div', { class: 'stack-sm', style: { maxWidth: '580px' } },
+      el('div', {}, el('span', { class: 'badge success' }, t('home.freeBadge'))),
+      el('h3', {}, t('pub.freePromoTitle')),
+      el('p', {}, t('pub.freePromoDesc'))
+    ),
+    el('div', { class: 'btn-row' },
+      el('a', { class: 'btn filled', href: '#/create' }, m3Icon('plus'), t('pub.freePromoCta')),
+      el('button', { type: 'button', class: 'btn outlined', onClick: () => openSupportCard() }, t('pub.contactSupport'))
+    )
+  );
+}
 
 export function mountTournamentView(container, { slug, tab = 'live', siteSettings }) {
   clearNode(container);
   let destroyed = false;
   let unsubLive = null;
+  let unsubReq = null;
   let heroCtrl = null;
   let tid = null;
   let lastColdVer = null;
   let showCompletedFixtures = false;
+  let myScorerReq = null;
 
-  const state = {
-    meta: null,
-    teams: [],
-    groups: [],
-    fixtures: [],
-    results: [],
-    adjustments: [],
-    promo: null,
-    layout: null
-  };
+  const state = { meta: null, teams: [], groups: [], fixtures: [], results: [], adjustments: [], promo: null, layout: null };
 
   const root = el('div', { class: 'stack' });
+  const pendingHost = el('div');
   const topHeader = el('div', { class: 'row-between' });
   const posterHost = el('div');
   const tickerHost = el('div');
@@ -42,8 +52,9 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
   const tabBar = el('div', { class: 'segmented', role: 'tablist' });
   const tabContent = el('div', { class: 'stack' });
   const sponsorHost = el('div');
+  const freePromoHost = el('div', {}, buildFreePromoBanner());
 
-  root.append(topHeader, posterHost, tickerHost, msgHost, heroHost, tabBar, tabContent, sponsorHost);
+  root.append(pendingHost, topHeader, posterHost, tickerHost, msgHost, heroHost, tabBar, tabContent, sponsorHost, freePromoHost);
   container.appendChild(root);
 
   const tabs = [
@@ -58,9 +69,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
     clearNode(tabBar);
     for (const item of tabs) {
       tabBar.appendChild(el('button', {
-        type: 'button',
-        role: 'tab',
-        'aria-selected': String(item.id === activeTab),
+        type: 'button', role: 'tab', 'aria-selected': String(item.id === activeTab),
         onClick: () => {
           activeTab = item.id;
           const sub = item.id === 'live' ? '' : `/${item.id}`;
@@ -76,22 +85,54 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
   const teamName = (id) => state.teams.find((tm) => tm.id === id)?.name || id;
   const teamObj = (id) => state.teams.find((tm) => tm.id === id) || { name: id, color: '#1B6B52', short: '?' };
 
+  function openApplyScorerModal() {
+    if (!session.user) {
+      signInWithGoogle().then(() => { if (!destroyed) openApplyScorerModal(); }).catch(() => {});
+      return;
+    }
+    const nameIn = el('input', { type: 'text', maxLength: 40, value: (session.profile?.displayName || session.user.displayName || '').slice(0, 40), placeholder: 'Your full name' });
+    const noteIn = el('input', { type: 'text', maxLength: 160, placeholder: 'Optional note (e.g. Court 1 scorer / Phone)' });
+
+    openModal({
+      title: t('pub.applyScorerTitle'),
+      body: el('div', { class: 'stack-sm' },
+        el('p', { class: 'muted' }, t('pub.applyScorerDesc')),
+        el('div', { class: 'field' }, el('label', {}, t('auth.displayName')), nameIn),
+        el('div', { class: 'field' }, el('label', {}, 'Short Note (optional)'), noteIn)
+      ),
+      actions: [
+        { label: t('app.cancel'), variant: 'text', onClick: (d) => d.close() },
+        {
+          label: t('pub.applyScorerBtn'), variant: 'filled',
+          onClick: async (d) => {
+            const dn = nameIn.value.trim();
+            if (dn.length < 2) { showSnackbar('Enter your name (at least 2 chars).'); return; }
+            try {
+              await dbSet(`scorerRequests/${tid}/${session.user.uid}`, {
+                displayName: dn,
+                note: noteIn.value.trim().slice(0, 160),
+                status: 'pending',
+                requestedAt: Date.now()
+              });
+              showSnackbar(t('pub.applyPending'));
+              d.close();
+            } catch (err) {
+              showSnackbar(err?.message || 'Could not submit scorer application.');
+            }
+          }
+        }
+      ]
+    });
+  }
+
   function renderPromoHeader() {
-    clearNode(tickerHost);
-    clearNode(msgHost);
-    clearNode(sponsorHost);
+    clearNode(tickerHost); clearNode(msgHost); clearNode(sponsorHost);
     const p = state.promo;
     if (!p) return;
 
     if (!p.hiddenByAdmin?.ticker) {
-      const lines = (Array.isArray(p.ticker) ? p.ticker : Object.values(p.ticker || {}))
-        .filter((x) => x && x.enabled && x.text)
-        .map((x) => x.text);
-      if (lines.length) {
-        tickerHost.appendChild(el('div', { class: 'ticker-bar' },
-          el('div', { class: 'ticker-track' }, lines.join('   •   '))
-        ));
-      }
+      const lines = (Array.isArray(p.ticker) ? p.ticker : Object.values(p.ticker || {})).filter((x) => x && x.enabled && x.text).map((x) => x.text);
+      if (lines.length) tickerHost.appendChild(el('div', { class: 'ticker-bar' }, el('div', { class: 'ticker-track' }, lines.join('   •   '))));
     }
 
     if (!p.hiddenByAdmin?.message && p.message && (p.message.title || p.message.body)) {
@@ -112,10 +153,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
         if (img) { img.style.maxHeight = '52px'; img.style.objectFit = 'contain'; strip.appendChild(img); }
         else if (sp.name) strip.appendChild(el('span', { class: 'badge' }, sp.name));
       }
-      sponsorHost.appendChild(el('section', { class: 'card tonal stack-sm' },
-        el('div', { class: 'label muted', style: { textAlign: 'center' } }, t('pub.sponsors')),
-        strip
-      ));
+      sponsorHost.appendChild(el('section', { class: 'card tonal stack-sm' }, el('div', { class: 'label muted', style: { textAlign: 'center' } }, t('pub.sponsors')), strip));
     }
   }
 
@@ -127,23 +165,13 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
     const sorted = [...state.results].sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
     const grid = el('div', { class: 'grid-2' });
     for (const r of sorted) {
-      const tA = teamObj(r.aId);
-      const tB = teamObj(r.bId);
+      const tA = teamObj(r.aId), tB = teamObj(r.bId);
       const setsStr = (r.sets || []).map((s) => `${s.a}–${s.b}`).join(', ');
       const matchHref = `#/t/${encodeURIComponent(slug)}/match/${encodeURIComponent(r.fixId || r.id)}`;
       grid.appendChild(el('a', { href: matchHref, class: 'card interactive stack-sm', style: { textDecoration: 'none', color: 'inherit' } },
-        el('div', { class: 'row-between' },
-          el('span', { class: 'badge completed' }, r.round || r.label || `${t('pub.court')} ${r.court || '1'}`),
-          el('strong', { style: { fontSize: '1.25rem' } }, `${r.setsA} – ${r.setsB}`)
-        ),
-        el('div', { class: 'row-between' },
-          el('span', { class: 'row' }, el('span', { class: 'team-dot', style: { background: tA.color } }), el('strong', {}, tA.name)),
-          r.winnerId === r.aId ? el('span', { class: 'badge success' }, 'WIN') : null
-        ),
-        el('div', { class: 'row-between' },
-          el('span', { class: 'row' }, el('span', { class: 'team-dot', style: { background: tB.color } }), el('strong', {}, tB.name)),
-          r.winnerId === r.bId ? el('span', { class: 'badge success' }, 'WIN') : null
-        ),
+        el('div', { class: 'row-between' }, el('span', { class: 'badge completed' }, r.round || r.label || `${t('pub.court')} ${r.court || '1'}`), el('strong', { style: { fontSize: '1.25rem' } }, `${r.setsA} – ${r.setsB}`)),
+        el('div', { class: 'row-between' }, el('span', { class: 'row' }, el('span', { class: 'team-dot', style: { background: tA.color } }), el('strong', {}, tA.name)), r.winnerId === r.aId ? el('span', { class: 'badge success' }, 'WIN') : null),
+        el('div', { class: 'row-between' }, el('span', { class: 'row' }, el('span', { class: 'team-dot', style: { background: tB.color } }), el('strong', {}, tB.name)), r.winnerId === r.bId ? el('span', { class: 'badge success' }, 'WIN') : null),
         setsStr ? el('div', { class: 'label muted' }, `${t('pub.sets')}: ${setsStr}`) : null
       ));
     }
@@ -170,12 +198,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
       el('h2', {}, title),
       el('div', { class: 'table-wrap' },
         el('table', { class: 'm3-table' },
-          el('thead', {}, el('tr', {},
-            el('th', {}, '#'), el('th', {}, 'Team'), el('th', { class: 'num' }, 'P'),
-            el('th', { class: 'num' }, 'W'), el('th', { class: 'num' }, 'L'),
-            el('th', { class: 'num' }, 'Sets'), el('th', { class: 'num' }, 'Pts+/-'),
-            el('th', { class: 'num' }, 'Pts')
-          )),
+          el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Team'), el('th', { class: 'num' }, 'P'), el('th', { class: 'num' }, 'W'), el('th', { class: 'num' }, 'L'), el('th', { class: 'num' }, 'Sets'), el('th', { class: 'num' }, 'Pts+/-'), el('th', { class: 'num' }, 'Pts'))),
           tbody
         )
       ),
@@ -184,73 +207,32 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
   }
 
   function renderTableTab() {
-    if (!state.teams.length) {
-      tabContent.appendChild(emptyState({ title: 'No teams registered yet' }));
-      return;
-    }
-
-    // No-Group mode OR tournaments with zero groups -> single unified standings table
+    if (!state.teams.length) { tabContent.appendChild(emptyState({ title: 'No teams registered yet' })); return; }
     if (!state.groups.length || state.meta?.useGroups === false) {
-      const rows = computeStandings({
-        teams: state.teams,
-        results: state.results,
-        adjustments: state.adjustments,
-        pointsSystem: state.meta?.pointsSystem,
-        tieBreakers: state.meta?.tieBreakers,
-        groupId: null
-      });
+      const rows = computeStandings({ teams: state.teams, results: state.results, adjustments: state.adjustments, pointsSystem: state.meta?.pointsSystem, tieBreakers: state.meta?.tieBreakers, groupId: null });
       tabContent.appendChild(renderStandingsTableCard(t('nav.table'), rows));
       return;
     }
-
     const sortedGroups = [...state.groups].sort((a, b) => (a.order || 0) - (b.order || 0));
-    let renderedAny = false;
+    let any = false;
     for (const grp of sortedGroups) {
-      const rows = computeStandings({
-        teams: state.teams,
-        results: state.results,
-        adjustments: state.adjustments,
-        pointsSystem: state.meta?.pointsSystem,
-        tieBreakers: state.meta?.tieBreakers,
-        groupId: grp.id
-      });
+      const rows = computeStandings({ teams: state.teams, results: state.results, adjustments: state.adjustments, pointsSystem: state.meta?.pointsSystem, tieBreakers: state.meta?.tieBreakers, groupId: grp.id });
       if (!rows.length) continue;
-      renderedAny = true;
+      any = true;
       tabContent.appendChild(renderStandingsTableCard(grp.name, rows));
     }
-
-    // Also display any unassigned teams if some teams aren't in a group
     const unassigned = state.teams.filter((tm) => !tm.groupId);
-    if (unassigned.length || !renderedAny) {
-      const rows = computeStandings({
-        teams: unassigned.length ? unassigned : state.teams,
-        results: state.results,
-        adjustments: state.adjustments,
-        pointsSystem: state.meta?.pointsSystem,
-        tieBreakers: state.meta?.tieBreakers,
-        groupId: null
-      });
-      tabContent.appendChild(renderStandingsTableCard(renderedAny ? 'Open / Unassigned' : t('nav.table'), rows));
+    if (unassigned.length || !any) {
+      const rows = computeStandings({ teams: unassigned.length ? unassigned : state.teams, results: state.results, adjustments: state.adjustments, pointsSystem: state.meta?.pointsSystem, tieBreakers: state.meta?.tieBreakers, groupId: null });
+      tabContent.appendChild(renderStandingsTableCard(any ? 'Open / Unassigned' : t('nav.table'), rows));
     }
   }
 
   function renderFixturesTab() {
-    const toggleBtn = el('button', {
-      type: 'button',
-      class: 'chip outlined',
-      'aria-pressed': String(showCompletedFixtures),
-      onClick: () => { showCompletedFixtures = !showCompletedFixtures; renderTabContent(); }
-    }, t('pub.showCompleted'));
-
-    const list = [...state.fixtures]
-      .filter((f) => showCompletedFixtures || f.status !== 'done')
-      .sort((a, b) => (a.order || 0) - (b.order || 0));
-
+    const toggleBtn = el('button', { type: 'button', class: 'chip outlined', 'aria-pressed': String(showCompletedFixtures), onClick: () => { showCompletedFixtures = !showCompletedFixtures; renderTabContent(); } }, t('pub.showCompleted'));
+    const list = [...state.fixtures].filter((f) => showCompletedFixtures || f.status !== 'done').sort((a, b) => (a.order || 0) - (b.order || 0));
     tabContent.appendChild(el('div', { class: 'row-between' }, el('h2', {}, t('nav.fixtures')), toggleBtn));
-    if (!list.length) {
-      tabContent.appendChild(emptyState({ title: t('pub.noFixtures') }));
-      return;
-    }
+    if (!list.length) { tabContent.appendChild(emptyState({ title: t('pub.noFixtures') })); return; }
 
     const grid = el('div', { class: 'grid-2' });
     for (const f of list) {
@@ -258,27 +240,14 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
       const matchHref = `#/t/${encodeURIComponent(slug)}/match/${encodeURIComponent(f.id)}`;
       const fullMatchUrl = `${window.location.origin}${window.location.pathname}${matchHref}`;
       const schedText = [f.scheduledDate, f.scheduledTime].filter(Boolean).join(' · ') || t('pub.timeTbd');
-
       grid.appendChild(el('article', { class: 'card stack-sm' },
-        el('div', { class: 'row-between' },
-          el('span', { class: `badge ${badgeCls}` }, f.status.toUpperCase()),
-          el('span', { class: 'label muted' }, `${f.round || ''} · ${schedText}`)
-        ),
-        el('a', { href: matchHref, style: { textDecoration: 'none', color: 'inherit' } },
-          el('h3', {}, `${teamName(f.aId)}  vs  ${teamName(f.bId)}`)
-        ),
+        el('div', { class: 'row-between' }, el('span', { class: `badge ${badgeCls}` }, f.status.toUpperCase()), el('span', { class: 'label muted' }, `${f.round || ''} · ${schedText}`)),
+        el('a', { href: matchHref, style: { textDecoration: 'none', color: 'inherit' } }, el('h3', {}, `${teamName(f.aId)}  vs  ${teamName(f.bId)}`)),
         el('div', { class: 'row-between' },
           el('span', { class: 'label muted' }, `${f.label || ''} · ${t('pub.court')} ${f.court || '1'}`),
           el('div', { class: 'row' },
             el('a', { class: 'btn tonal sm', href: matchHref }, t('app.openMatch')),
-            el('button', {
-              type: 'button',
-              class: 'icon-btn tonal',
-              'aria-label': t('app.copyMatchLink'),
-              onClick: async () => {
-                try { await navigator.clipboard.writeText(fullMatchUrl); showSnackbar(t('app.copied')); } catch { showSnackbar(fullMatchUrl); }
-              }
-            }, m3Icon('link'))
+            el('button', { type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'), onClick: async () => { try { await navigator.clipboard.writeText(fullMatchUrl); showSnackbar(t('app.copied')); } catch { showSnackbar(fullMatchUrl); } } }, m3Icon('link'))
           )
         )
       ));
@@ -289,7 +258,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
   function renderInfoTab() {
     const m = state.meta || {};
     const lang = getLang();
-    const about = lang === 'hi' ? (m.aboutHi || m.aboutEn || '') : (m.aboutEn || m.aboutHi || '');
+    const desc = m.description || (lang === 'hi' ? (m.aboutHi || m.aboutEn || '') : (m.aboutEn || m.aboutHi || ''));
     const mapHref = safeUrl(m.mapUrl);
 
     tabContent.appendChild(el('section', { class: 'card stack-sm' },
@@ -297,15 +266,54 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
       m.venue ? el('p', {}, el('strong', {}, `${t('pub.venue')}: `), m.venue) : null,
       (m.startDate || m.endDate) ? el('p', { class: 'muted' }, `${m.startDate || ''} ${m.endDate ? '— ' + m.endDate : ''}`) : null,
       mapHref ? el('div', {}, el('a', { class: 'btn tonal sm', href: mapHref, target: '_blank', rel: 'noopener noreferrer' }, t('pub.openMap'))) : null,
-      about ? el('p', { style: { whiteSpace: 'pre-line', marginTop: '8px' } }, about) : null,
-      m.defaultRules ? el('p', { class: 'label muted' },
-        `Best of ${m.defaultRules.totalSets} sets · ${m.defaultRules.regularPoints} pts (Deciding: ${m.defaultRules.decidingPoints})`
-      ) : null
+      desc ? el('p', { style: { whiteSpace: 'pre-line', marginTop: '8px' } }, desc) : null,
+      m.defaultRules ? el('p', { class: 'label muted' }, `Best of ${m.defaultRules.totalSets} sets · ${m.defaultRules.regularPoints} pts (Deciding: ${m.defaultRules.decidingPoints})`) : null
     ));
 
+    // Public 3 Committee Contacts (WhatsApp + Call buttons)
+    const contacts = Array.isArray(m.contacts) ? m.contacts.filter((c) => c && (c.name || c.phone)) : [];
+    if (contacts.length) {
+      const cGrid = el('div', { class: 'grid-3' });
+      contacts.forEach((c, idx) => {
+        const digits = sanitizePhoneDigits(c.phone);
+        const telHref = digits ? `tel:${digits.length === 10 ? '+91' + digits : '+' + digits}` : '';
+        const waHref = (idx === 0 || c.role === 'whatsapp') && digits ? buildWhatsappUrl(digits, `Hello ${c.name}, enquiry regarding ${m.name}`) : '';
+        cGrid.appendChild(el('div', { class: 'committee-card' },
+          el('span', { class: `badge ${idx === 0 ? 'success' : 'upcoming'}` }, idx === 0 ? 'Primary WhatsApp' : `Committee #${idx + 1}`),
+          el('strong', {}, c.name || 'Committee Member'),
+          el('span', { class: 'label muted' }, c.phone || ''),
+          el('div', { class: 'btn-row' },
+            waHref ? el('a', { class: 'btn whatsapp sm', href: waHref, target: '_blank', rel: 'noopener noreferrer' }, t('pub.whatsapp')) : null,
+            telHref ? el('a', { class: 'btn tonal sm', href: telHref }, m3Icon('phone'), t('pub.call')) : null
+          )
+        ));
+      });
+      tabContent.appendChild(el('section', { class: 'card stack-sm' }, el('h2', {}, t('pub.committeeTitle')), cGrid));
+    }
+
+    // Volunteer / Apply as Scorer Card
+    const isAlreadyScorer = Boolean(session.isAdmin || (tid && (session.memberships?.[tid]?.scorer || session.memberships?.[tid]?.owner)));
+    const scorerCard = el('section', { class: 'card tonal stack-sm' }, el('h3', {}, t('pub.applyScorerTitle')));
+    if (isAlreadyScorer) {
+      scorerCard.append(
+        el('p', {}, t('pub.applyApproved')),
+        el('div', {}, el('a', { class: 'btn filled sm', href: `#/scorer/${encodeURIComponent(tid)}` }, t('home.openScorer')))
+      );
+    } else if (myScorerReq?.status === 'pending') {
+      scorerCard.append(el('span', { class: 'badge warning' }, 'PENDING'), el('p', {}, t('pub.applyPending')));
+    } else if (myScorerReq?.status === 'rejected') {
+      scorerCard.append(el('span', { class: 'badge error' }, 'REJECTED'), el('p', {}, t('pub.applyRejected')));
+    } else {
+      scorerCard.append(
+        el('p', { class: 'muted' }, t('pub.applyScorerDesc')),
+        el('div', {}, el('button', { type: 'button', class: 'btn filled sm', onClick: openApplyScorerModal }, t('pub.applyScorerBtn')))
+      );
+    }
+    tabContent.appendChild(scorerCard);
+
+    // Prizes
     const prizes = (!state.promo?.hiddenByAdmin?.prizes && state.promo?.prizes)
-      ? (Array.isArray(state.promo.prizes) ? state.promo.prizes : Object.values(state.promo.prizes))
-      : [];
+      ? (Array.isArray(state.promo.prizes) ? state.promo.prizes : Object.values(state.promo.prizes)) : [];
     if (prizes.length) {
       const grid = el('div', { class: 'grid-3' });
       for (const pz of prizes) {
@@ -357,23 +365,35 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
     state.promo = promo;
     state.layout = layout;
 
+    clearNode(pendingHost);
+    if (meta && (meta.status === 'pending_approval' || meta.approved === false)) {
+      pendingHost.appendChild(el('div', { class: 'status-banner warning', style: { borderRadius: 'var(--radius-lg)' } },
+        el('span', {}, t('pub.pendingBanner')),
+        session.isAdmin ? el('a', { class: 'btn filled sm', href: `#/admin/tournaments?review=${encodeURIComponent(tid)}` }, 'Review & Approve') : null
+      ));
+    }
+
+    const isOwner = Boolean(session.user && meta?.ownerUid === session.user.uid);
+    const isScorer = Boolean(session.isAdmin || isOwner || session.memberships?.[tid]?.scorer);
+
     clearNode(topHeader);
     topHeader.append(
       el('div', {},
         el('h1', {}, meta?.name || slug),
         meta?.venue ? el('p', { class: 'muted' }, meta.venue) : null
       ),
-      el('button', {
-        type: 'button',
-        class: 'btn tonal sm',
-        onClick: async () => {
-          const url = window.location.href;
-          if (navigator.share) {
-            try { await navigator.share({ title: meta?.name || 'VollyZync', url }); return; } catch { /* cancel */ }
+      el('div', { class: 'btn-row' },
+        !isScorer ? el('button', { type: 'button', class: 'btn outlined sm', onClick: openApplyScorerModal }, t('pub.applyScorerBtn')) : null,
+        isOwner ? el('a', { class: 'btn tonal sm', href: `#/organiser/${encodeURIComponent(tid)}/details` }, 'Manage') : null,
+        el('button', {
+          type: 'button', class: 'btn tonal sm',
+          onClick: async () => {
+            const url = window.location.href;
+            if (navigator.share) { try { await navigator.share({ title: meta?.name || 'VollyZync', url }); return; } catch { /* cancel */ } }
+            try { await navigator.clipboard.writeText(url); showSnackbar(t('app.copied')); } catch { showSnackbar(url); }
           }
-          try { await navigator.clipboard.writeText(url); showSnackbar(t('app.copied')); } catch { showSnackbar(url); }
-        }
-      }, m3Icon('share'), t('app.share'))
+        }, m3Icon('share'), t('app.share'))
+      )
     );
 
     clearNode(posterHost);
@@ -392,23 +412,26 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
     renderTabContent();
   }
 
-  heroHost.appendChild(el('div', { class: 'skeleton', style: { height: '240px' } }));
+  heroHost.appendChild(el('div', { class: 'skeleton', style: { height: '220px' } }));
   fetchColdNode(`pub/slugs/${slug}`, { ttlMs: 120000 })
     .then(async (resolvedTid) => {
       if (destroyed) return;
       if (!resolvedTid) {
         clearNode(root);
-        root.appendChild(emptyState({
-          title: 'Tournament not found',
-          subtitle: `No tournament exists for "${slug}".`,
-          actionLabel: t('nav.tournaments'),
-          onAction: () => navigate('#/')
-        }));
+        root.appendChild(emptyState({ title: 'Tournament not found', subtitle: `No tournament exists for "${slug}".`, actionLabel: t('nav.tournaments'), onAction: () => navigate('#/') }));
         return;
       }
       tid = resolvedTid;
       heroCtrl = createLiveHero(heroHost, { tid, slug, courts: ['1'] });
       await loadColdBundle(false);
+
+      if (session.user) {
+        unsubReq = dbWatch(`scorerRequests/${tid}/${session.user.uid}`, (val) => {
+          if (destroyed) return;
+          myScorerReq = val;
+          if (activeTab === 'info') renderTabContent();
+        });
+      }
 
       const mode = siteSettings?.transportMode === 'realtime-first' ? 'realtime-first' : 'spark-hybrid';
       unsubLive = subscribeLiveNode(`pub/${tid}/live`, {
@@ -420,28 +443,20 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
           if (destroyed) return;
           heroCtrl?.update({ tid, liveMap, transportInfo });
           const maxVer = Object.values(liveMap || {}).reduce((m, c) => Math.max(m, Number(c?.coldVer || 0)), 0);
-          if (lastColdVer !== null && maxVer > lastColdVer) {
-            lastColdVer = maxVer;
-            loadColdBundle(true);
-          } else if (lastColdVer === null) {
-            lastColdVer = maxVer;
-          }
+          if (lastColdVer !== null && maxVer > lastColdVer) { lastColdVer = maxVer; loadColdBundle(true); }
+          else if (lastColdVer === null) lastColdVer = maxVer;
         }
       });
     })
     .catch((err) => {
       clearNode(root);
-      root.appendChild(emptyState({
-        title: 'Unable to open tournament',
-        subtitle: err?.message || 'Network error.',
-        actionLabel: t('app.retry'),
-        onAction: () => mountTournamentView(container, { slug, tab, siteSettings })
-      }));
+      root.appendChild(emptyState({ title: 'Unable to open tournament', subtitle: err?.message || 'Network error.', actionLabel: t('app.retry'), onAction: () => mountTournamentView(container, { slug, tab, siteSettings }) }));
     });
 
   return () => {
     destroyed = true;
     if (unsubLive) unsubLive();
+    if (unsubReq) unsubReq();
     if (heroCtrl) heroCtrl.destroy();
   };
 }

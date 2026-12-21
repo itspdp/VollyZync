@@ -186,3 +186,14 @@
   padding-left: 100%;
   animation: vzTicker 28s linear infinite;
 }
+
+
+.obs-match-note {
+  background: rgba(18, 92, 66, 0.94);
+  color: #ffffff;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 6px 22px;
+  font-size: 26px;
+  font-weight: 800;
+}

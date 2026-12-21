@@ -81,10 +81,14 @@ const SHADOW_CSS = `
 `;
 
 function safeHttps(u, allowMailto = false) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (allowMailto && /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(s)) return s;
+  if (allowMailto && /^tel:[+0-9\s()-]{6,20}$/i.test(s)) return s.replace(/\s+/g, '');
   try {
-    const p = new URL(String(u || '').trim());
+    const p = new URL(s);
     if (p.protocol === 'https:') return p.href;
-    if (allowMailto && p.protocol === 'mailto:') return p.href;
+    if (allowMailto && (p.protocol === 'mailto:' || p.protocol === 'tel:')) return p.href;
   } catch { /* ignore */ }
   return '';
 }
@@ -298,6 +302,9 @@ async function mountEmbed(hostEl) {
       )
     ));
 
+    if (st.matchNote && String(st.matchNote).trim()) {
+      card.appendChild(h('div', { class: 'card tonal', style: { marginTop: '10px', padding: '10px 14px', textAlign: 'center', fontWeight: 700 } }, st.matchNote));
+    }
     if (Array.isArray(st.hist) && st.hist.length) {
       card.appendChild(h('div', { class: 'pills' }, ...st.hist.map((s, i) => h('span', { class: 'pill' }, `S${i + 1}: ${s.a}–${s.b}`))));
     }
@@ -326,7 +333,7 @@ async function mountEmbed(hostEl) {
         h('div', { class: 'contact-grid' }, ...btns.map((b) => {
           const href = safeHttps(b.url, true);
           return href
-            ? h('a', { class: 'btn tonal', href, target: href.startsWith('mailto:') ? '_self' : '_blank', rel: 'noopener noreferrer' }, b.label || 'Link')
+            ? h('a', { class: 'btn tonal', href, target: (href.startsWith('mailto:') || href.startsWith('tel:')) ? null : '_blank', rel: (href.startsWith('mailto:') || href.startsWith('tel:')) ? null : 'noopener noreferrer' }, b.label || 'Link')
             : h('span', { class: 'badge' }, b.label || 'Link');
         }))
       );
@@ -491,6 +498,14 @@ async function mountEmbed(hostEl) {
       }
     }
 
+    root.appendChild(h('section', { class: 'card tonal between', style: { border: '1.5px solid #9ab5a8' } },
+      h('div', {},
+        h('span', { class: 'badge ok' }, label('100% FREE', '100% फ्री')),
+        h('h3', { style: { marginTop: '6px' } }, label('Organising a Volleyball Tournament? Create Yours FREE!', 'अपना वॉलीबॉल टूर्नामेंट बिल्कुल फ्री बनाएं!')),
+        h('p', { class: 'muted' }, label('Free live scores, auto standings & match links.', 'मुफ्त लाइव स्कोर, अंक तालिका और मैच लिंक।'))
+      ),
+      h('a', { class: 'btn', href: `${base}/index.html#/create`, target: '_blank', rel: 'noopener noreferrer' }, label('Create Free Tournament', 'फ्री टूर्नामेंट बनाएं'))
+    ));
     root.appendChild(renderFooter());
   }
 

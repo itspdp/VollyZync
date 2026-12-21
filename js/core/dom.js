@@ -1,6 +1,6 @@
 /**
- * Central DOM utilities: strict HTML escaping, https:/media: URL validation,
- * WCAG dynamic contrast text color, Material 3 vector icons, and seed palette engine.
+ * Central DOM utilities: strict HTML escaping, https:/mailto:/tel:/media: URL validation,
+ * WCAG dynamic contrast text color, Material 3 vector icons, and WhatsApp/Phone helpers.
  */
 
 export function escapeHtml(str) {
@@ -12,13 +12,17 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function safeUrl(raw, { allowMailto = false } = {}) {
+export function safeUrl(raw, { allowMailto = false, allowTel = false } = {}) {
   const s = String(raw || '').trim();
   if (!s) return '';
+  // Allow bare email or mailto: when allowMailto is enabled
+  if (allowMailto && /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(s)) return s;
+  if (allowTel && /^tel:[+0-9\s()-]{6,20}$/i.test(s)) return s.replace(/\s+/g, '');
   try {
     const u = new URL(s);
     if (u.protocol === 'https:') return u.href;
     if (allowMailto && u.protocol === 'mailto:') return u.href;
+    if (allowTel && u.protocol === 'tel:') return u.href;
   } catch {
     return '';
   }
@@ -37,6 +41,17 @@ export function isValidImageRef(raw) {
   return Boolean(safeUrl(s));
 }
 
+export function sanitizePhoneDigits(raw) {
+  return String(raw || '').replace(/[^0-9]/g, '');
+}
+
+export function buildWhatsappUrl(phoneRaw, messageText = '') {
+  let digits = sanitizePhoneDigits(phoneRaw);
+  if (digits.length === 10) digits = `91${digits}`; // Default India country code for 10-digit numbers
+  const encoded = messageText ? `?text=${encodeURIComponent(messageText)}` : '';
+  return digits ? `https://wa.me/${digits}${encoded}` : `https://wa.me/${encoded}`;
+}
+
 export function slugify(text) {
   return String(text || '')
     .toLowerCase()
@@ -46,9 +61,6 @@ export function slugify(text) {
     .slice(0, 48);
 }
 
-/**
- * Create a DOM element safely without innerHTML.
- */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -80,10 +92,6 @@ export function clearNode(node) {
   while (node && node.firstChild) node.removeChild(node.firstChild);
 }
 
-/**
- * Create an <img> that hides/removes itself cleanly on load failure.
- * Accepts validated https:// URLs OR safe data:image/(webp|jpeg|png) URLs from /media.
- */
 export function safeImg(url, { alt = '', className = '', onBroken = null } = {}) {
   const raw = String(url || '').trim();
   const isSafeData = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(raw);
@@ -105,9 +113,6 @@ export function patchText(root, selector, value) {
   if (node.textContent !== str) node.textContent = str;
 }
 
-/**
- * Parse #RRGGBB into RGB {r, g, b}.
- */
 export function hexToRgb(hex) {
   const m = String(hex || '').match(/^#?([0-9a-f]{6})$/i);
   if (!m) return { r: 27, g: 107, b: 82 };
@@ -115,10 +120,6 @@ export function hexToRgb(hex) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
-/**
- * WCAG 2.1 Relative Luminance -> guarantees high-contrast text (#ffffff or #0e1411)
- * on ANY user-selected theme colour, team badge, or accent chip.
- */
 export function getContrastColor(hex) {
   const { r, g, b } = hexToRgb(hex);
   const lin = (c) => {
@@ -155,9 +156,6 @@ export function applySeedColor(hex, target = document.documentElement) {
   if (metaTheme && /^#[0-9a-f]{6}$/i.test(hex || '')) metaTheme.setAttribute('content', hex);
 }
 
-/**
- * Crisp Material 3-inspired inline SVG icons (zero icon font network lag).
- */
 const ICON_PATHS = {
   volleyball: '<circle cx="12" cy="12" r="9"/><path d="M4.5 9.5c5 1 9 4.5 11 10.5M19.5 9.5c-5 1-9 4.5-11 10.5M12 3c2.5 3.5 2.8 9 0 18"/>',
   palette: '<path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a1.5 1.5 0 0 1 0-3h3.5A4.5 4.5 0 0 0 21 8.5 5.5 5.5 0 0 0 15.5 3Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
@@ -179,8 +177,7 @@ const ICON_PATHS = {
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
-  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92Z"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>'
 };
 

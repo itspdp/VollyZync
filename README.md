@@ -101,3 +101,12 @@ firebase emulators:exec --only database "npm run test:rules"
 - `docs/TROUBLESHOOTING.md` — Common fixes for phones, Blogger, OBS, and Firebase quotas.
 - `docs/ADMIN_GUIDE_EN.md` — Plain-English quick guide for tournament admins and volunteers.
 - `docs/ADMIN_GUIDE_HI.md` — Conversational Hindi (देवनागरी) quick guide.
+
+
+---
+
+## v2.1 Role & Self-Service Model
+- **Free Self-Service Tournament Creation (`#/create`):** Any signed-in user can create a free volleyball tournament with a 1000-character description, 3 public committee contacts (Primary WhatsApp + 2 Committee Members), a 5 MB 10-day poster (with automatic `< 35 KB` homepage thumbnail), and Group-Wise or No-Group teams & guarded blank-time Round-Robin fixtures.
+- **Super Admin Approval & WhatsApp Link:** Under **Admin -> Site Settings**, toggle **Auto-Approve New Tournaments (ON/OFF)** and enter the **Admin WhatsApp Number**. Organisers receive a pre-filled WhatsApp Admin approval button with their unique tournament URL and direct Admin Review link.
+- **5 Post-Approval Edits Cap:** After a tournament is approved, the Organiser gets **5 edits** for tournament details, teams, and fixtures before contacting Support (Super Admin has unlimited edits and a one-click **Reset Edits (0/5)** button).
+- **Per-Tournament Scorer Applications:** Anyone can apply as a Scorer on any tournament page; that tournament's **Organiser** (or **Super Admin**) approves or removes them directly. Approved Scorers can also push a quick **Live Match Note** (`<= 140 chars`) onto the public scoreboard & OBS overlay while Ticker, Prizes, and Break Banners remain strictly Organiser/Admin-only.

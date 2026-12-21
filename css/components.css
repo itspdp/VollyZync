@@ -815,3 +815,34 @@ dialog::backdrop { background: var(--md-scrim); backdrop-filter: blur(4px); }
   from { opacity: 0; transform: scale(0.75); border-radius: 999px; }
   to { opacity: 1; transform: scale(1); border-radius: var(--radius-lg); }
 }
+
+
+/* ==================== Mobile-First Tight Polish (360px+ Phones) ==================== */
+@media (max-width: 600px) {
+  .top-app-bar { padding: 6px 10px; gap: 6px; min-height: 60px; }
+  .top-bar-end { gap: 6px; }
+  .brand-mark { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 11px; }
+  .brand-name { font-size: 1rem; }
+  .lang-chip { min-height: 42px; padding: 0 10px; font-size: 0.875rem; }
+  .avatar-chip { min-height: 42px; padding: 3px 10px 3px 4px; }
+  .avatar-circle { width: 30px; height: 30px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .main-content { padding: 14px 12px calc(var(--bottom-nav-h) + 22px); }
+  .card { padding: 15px; border-radius: 20px; }
+  .dialog-head { padding: 16px 18px 10px; }
+  .dialog-body { padding: 16px 18px; }
+  .dialog-actions { padding: 10px 18px calc(18px + env(safe-area-inset-bottom, 0px)); }
+  .segmented { width: 100%; justify-content: space-between; }
+  .segmented button { flex: 1 1 auto; padding: 0 10px; min-height: 44px; }
+}
+
+/* Sticky rank + team columns in Standings tables on phones */
+.m3-table th:first-child, .m3-table td:first-child {
+  position: sticky; left: 0; z-index: 2; background: var(--md-surface-container-lowest);
+}
+.m3-table thead th:first-child { background: var(--md-surface-container-low); z-index: 3; }
+.m3-table th:nth-child(2), .m3-table td:nth-child(2) {
+  position: sticky; left: 38px; z-index: 2; background: var(--md-surface-container-lowest);
+  box-shadow: 2px 0 6px rgba(0, 0, 0, 0.05);
+}
+.m3-table thead th:nth-child(2) { background: var(--md-surface-container-low); z-index: 3; }

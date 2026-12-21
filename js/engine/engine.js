@@ -110,6 +110,7 @@ export function createMatchState({
     courtSwitchAck: false,
     winBannerAt: 0,
     lastSetWin: null,
+    matchNote: '',
     coldVer: 1,
     ts: Date.now()
   };

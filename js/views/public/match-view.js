@@ -12,6 +12,7 @@ import { fetchColdNode, subscribeLiveNode } from '../../core/transport.js';
 import { emptyState, showSnackbar, openModal } from '../../core/ui.js';
 import { createQrSvg } from '../../core/qr.js';
 import { createLiveHero } from './live-hero.js';
+import { buildFreePromoBanner } from './tournament.js';
 import { navigate } from '../../core/router.js';
 
 export function mountMatchView(container, { slug, matchId, siteSettings }) {
@@ -81,7 +82,7 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
     );
 
     const bodyHost = el('div', { class: 'stack' });
-    root.appendChild(bodyHost);
+    root.append(bodyHost, buildFreePromoBanner());
 
     // Case 1: Completed Result directly or linked from fixture
     const fixture = fixtures[matchId] || null;

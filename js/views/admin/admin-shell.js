@@ -80,6 +80,7 @@ export function mountAdminShell(container, { section = 'tournaments', subId = ''
     if (section === 'tournaments') {
       unmountSub = mountAdminTournaments(body, {
         autoCreate: query?.create === '1',
+        reviewTid: query?.review || '',
         onSelectTid: (id) => localStorage.setItem(SELECTED_TID_KEY, id)
       });
     } else if (section === 'teams') unmountSub = mountAdminTeams(body, { tid: activeTid });

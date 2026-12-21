@@ -7,7 +7,7 @@
  *   may run heartbeat or write score data. Non-holders are strictly view-only.
  * - Takeover modal: Cancel does nothing; Take Over runs an RTDB transaction.
  */
-import { el, clearNode, randomId, formatTimeRemaining, getContrastColor } from '../../core/dom.js';
+import { el, clearNode, randomId, formatTimeRemaining, getContrastColor, patchText } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import {
   session, dbWatch, dbSet, dbUpdate, dbTransaction, dbGet,
@@ -96,7 +96,12 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
   const uiTick = setInterval(() => {
     if (destroyed || !matchState) return;
-    if (matchState.toTimer?.untilTs > Date.now() || matchState.pause?.untilTs > Date.now()) render();
+    if (matchState.toTimer?.untilTs > Date.now()) {
+      patchText(container, `[data-bind="to-${matchState.toTimer.team}"]`, formatTimeRemaining(matchState.toTimer.untilTs));
+    }
+    if (matchState.pause?.untilTs > Date.now()) {
+      patchText(container, '[data-bind="pause-status"]', `${matchState.pause.reason || t('pub.paused')} (${formatTimeRemaining(matchState.pause.untilTs)})`);
+    }
   }, 1000);
 
   const unsubConn = watchConnection((ok) => {
@@ -243,6 +248,39 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
             pushUndo(matchState);
             writeLive(updateMatchRules(matchState, r));
             showSnackbar(t('app.saved'));
+            d.close();
+          }
+        }
+      ]
+    });
+  }
+
+  function openMatchNoteSheet() {
+    if (!isLeaseHolder() || !matchState) return;
+    const noteIn = el('input', {
+      type: 'text',
+      maxLength: 140,
+      value: matchState.matchNote || '',
+      placeholder: 'e.g. Next match in 5 mins · Rain break · Final set!'
+    });
+    const quickChips = el('div', { class: 'row' }, ...[
+      'Players warming up', 'Quick water break', 'Deciding set!', 'Next match coming up soon'
+    ].map((msg) => el('button', { type: 'button', class: 'chip tonal', onClick: () => { noteIn.value = msg; } }, msg)));
+
+    openSheet({
+      title: t('scorer.matchNoteTitle'),
+      body: el('div', { class: 'stack-sm' },
+        el('p', { class: 'muted' }, t('scorer.matchNoteHint')),
+        quickChips,
+        el('div', { class: 'field' }, noteIn)
+      ),
+      actions: [
+        { label: 'Clear Note', variant: 'text', onClick: (d) => { writeLive({ ...matchState, matchNote: '', ts: Date.now() }); showSnackbar('Match note cleared.'); d.close(); } },
+        {
+          label: t('app.save'), variant: 'filled',
+          onClick: (d) => {
+            writeLive({ ...matchState, matchNote: noteIn.value.trim().slice(0, 140), ts: Date.now() });
+            showSnackbar('Live scoreboard note updated!');
             d.close();
           }
         }
@@ -418,7 +456,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
     if (matchState.st === 'paused') {
       const rem = matchState.pause?.untilTs > Date.now() ? ` (${formatTimeRemaining(matchState.pause.untilTs)})` : '';
       shell.appendChild(el('div', { class: 'status-banner error', style: { borderRadius: 'var(--radius-lg)' } },
-        el('span', {}, `${matchState.pause?.reason || t('pub.paused')}${rem}`),
+        el('span', { 'data-bind': 'pause-status' }, `${matchState.pause?.reason || t('pub.paused')}${rem}`),
         holder ? el('button', {
           type: 'button', class: 'btn filled sm',
           onClick: () => writeLive({ ...matchState, st: 'live', pause: null, ts: Date.now() })
@@ -452,7 +490,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       );
 
       const toBtn = el('button', {
-        type: 'button', class: 'btn tonal sm',
+        type: 'button', class: 'btn tonal sm', 'data-bind': `to-${side}`,
         disabled: !holder || toUsed >= d.rules.timeoutsPerSet,
         onClick: () => { pushUndo(matchState); writeLive(callTimeout(matchState, side)); }
       }, toRem ? toRem : `${t('pub.timeout')} (${d.rules.timeoutsPerSet - toUsed})`);
@@ -478,6 +516,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       el('button', { type: 'button', class: 'btn outlined', onClick: () => { flipped = !flipped; render(); } }, t('scorer.flipSides')),
       el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openPauseSheet }, t('scorer.pause')),
       el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openRulesSheet }, t('scorer.rules')),
+      el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openMatchNoteSheet }, t('scorer.matchNoteBtn')),
       el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openManualScoreSheet }, t('scorer.manualScore'))
     ));
 

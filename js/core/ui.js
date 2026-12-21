@@ -1,11 +1,8 @@
 /**
  * Material 3 Expressive UI primitives — zero native browser dialogs.
- * Includes:
- * - Native <dialog> modals & bottom sheets
- * - Undo Snackbar
- * - 6-Colour Sports Theme Picker (Light / Dark / Outdoor + dynamic contrast swatches)
- * - Temp Image Uploader (<500KB 24h / Poster 5MB 10-day) + HTTPS URL picker
- * - Searchable Team Select, Number Stepper, Empty States, In-place 4-button Footer Contact Card
+ * - Zero document click listener leaks (AbortController cleanup)
+ * - Working mailto:/tel:/https: buttons in Footer Contact Card with tap-to-copy fallback
+ * - 6-Colour Sports Theme Picker, Dual Poster+Thumb Image Picker, Modals, Bottom Sheets, Undo Snackbar
  */
 import { el, clearNode, safeUrl, safeImg, getContrastColor, m3Icon } from './dom.js';
 import { t, getLang } from './i18n.js';
@@ -16,10 +13,11 @@ const sheetEl = () => document.getElementById('app-sheet');
 const snackHost = () => document.getElementById('snackbar-host');
 const srLive = () => document.getElementById('sr-live');
 
+let themeDocAbort = null;
+let openFooterContactFn = null;
+
 export function haptic(ms = 18) {
-  if (navigator.vibrate) {
-    try { navigator.vibrate(ms); } catch { /* ignore */ }
-  }
+  if (navigator.vibrate) { try { navigator.vibrate(ms); } catch { /* ignore */ } }
 }
 
 let audioCtx = null;
@@ -198,8 +196,11 @@ export function confirmDialog({
   });
 }
 
-// ==================== 6-Colour Sports Theme Picker Button ====================
+// ==================== 6-Colour Sports Theme Picker (Leak-Free) ====================
 export function renderThemeButton(slot, { presets = [], activeMode = 'light', activeHex = '#1B6B52', onPickMode, onPickColor }) {
+  if (themeDocAbort) themeDocAbort.abort();
+  themeDocAbort = new AbortController();
+
   clearNode(slot);
   const lang = getLang();
 
@@ -219,10 +220,9 @@ export function renderThemeButton(slot, { presets = [], activeMode = 'light', ac
   }, m3Icon('palette'));
 
   const close = () => { popover.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
-  document.addEventListener('click', (e) => { if (!slot.contains(e.target)) close(); });
+  document.addEventListener('click', (e) => { if (!slot.contains(e.target)) close(); }, { signal: themeDocAbort.signal });
   popover.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); trigger.focus(); } });
 
-  // 6 Sports-Friendly Colour Swatches with dynamic contrast text
   const swatches = el('div', { class: 'swatch-grid' });
   for (const p of presets.slice(0, 6)) {
     const fg = getContrastColor(p.hex);
@@ -232,25 +232,18 @@ export function renderThemeButton(slot, { presets = [], activeMode = 'light', ac
       class: 'swatch-btn',
       style: { background: p.hex, color: fg },
       'aria-pressed': String(p.hex.toLowerCase() === String(activeHex).toLowerCase()),
-      onClick: () => {
-        onPickColor?.(p.hex);
-        close();
-      }
+      onClick: () => { onPickColor?.(p.hex); close(); }
     }, label.split(' ')[0]));
   }
 
-  // Light / Dark / Sunlight High-Contrast Mode Pills
   const modes = el('div', { class: 'mode-pills' },
-    ...[
-      ['light', t('auth.themeLight')],
-      ['dark', t('auth.themeDark')],
-      ['outdoor', t('auth.themeOutdoor')]
-    ].map(([m, lbl]) => el('button', {
-      type: 'button',
-      class: 'mode-pill-btn',
-      'aria-pressed': String(activeMode === m),
-      onClick: () => { onPickMode?.(m); close(); }
-    }, lbl))
+    ...[['light', t('auth.themeLight')], ['dark', t('auth.themeDark')], ['outdoor', t('auth.themeOutdoor')]]
+      .map(([m, lbl]) => el('button', {
+        type: 'button',
+        class: 'mode-pill-btn',
+        'aria-pressed': String(activeMode === m),
+        onClick: () => { onPickMode?.(m); close(); }
+      }, lbl))
   );
 
   popover.append(
@@ -281,7 +274,7 @@ export function createImagePicker({
     value: currentVal.startsWith('media:') ? '' : currentVal,
     onChange: () => {
       currentVal = urlIn.value.trim();
-      onChange?.(currentVal);
+      onChange?.(currentVal, '');
       refreshPreview();
     }
   });
@@ -299,7 +292,7 @@ export function createImagePicker({
         const res = await uploadTempMedia(tid, f, policyKey);
         currentVal = res.ref;
         urlIn.value = '';
-        onChange?.(currentVal);
+        onChange?.(currentVal, res.thumbRef || '');
         const kb = Math.round(res.sizeBytes / 1024);
         const expiryNote = policyKey === 'poster' ? '10 days' : '24 hours';
         statusEl.textContent = `Uploaded (${kb} KB) — auto-deletes in ${expiryNote}.`;
@@ -326,7 +319,7 @@ export function createImagePicker({
       currentVal = '';
       urlIn.value = '';
       statusEl.textContent = '';
-      onChange?.('');
+      onChange?.('', '');
       refreshPreview('');
     }
   }, t('app.delete'));
@@ -432,10 +425,15 @@ export function createNumberStepper({ label, value, min = 0, max = 999, step = 1
   return { node: row, getValue: () => cur, setValue: setVal };
 }
 
+// ==================== Footer Credit & In-Place 4-Button Contact Card (mailto:/tel:/https: FIXED) ====================
 const ICON_GLYPHS = {
   mail: '✉️', github: '💻', whatsapp: '💬', instagram: '📸',
   phone: '📞', web: '🌐', youtube: '▶️', telegram: '✈️'
 };
+
+export function openSupportCard() {
+  if (typeof openFooterContactFn === 'function') openFooterContactFn();
+}
 
 export function renderFooterCard(container, siteSettings = {}) {
   clearNode(container);
@@ -475,15 +473,26 @@ export function renderFooterCard(container, siteSettings = {}) {
     const closeCard = () => { expanded = false; renderTriggerOrCard(true); };
     const grid = el('div', { class: 'contact-card-grid' });
     for (const b of buttons) {
-      const href = safeUrl(b.url, { allowMailto: true });
+      const href = safeUrl(b.url, { allowMailto: true, allowTel: true });
       const glyph = ICON_GLYPHS[b.icon] || '🔗';
       if (href) {
-        grid.appendChild(el('a', {
+        const isMail = href.startsWith('mailto:');
+        const isTel = href.startsWith('tel:');
+        const link = el('a', {
           class: 'btn tonal sm',
           href,
-          target: href.startsWith('mailto:') ? '_self' : '_blank',
-          rel: 'noopener noreferrer'
-        }, glyph, ' ', b.label || 'Link'));
+          target: (isMail || isTel) ? null : '_blank',
+          rel: (isMail || isTel) ? null : 'noopener noreferrer',
+          onClick: () => {
+            if (isMail) {
+              const addr = href.slice(7).split('?')[0];
+              navigator.clipboard?.writeText(addr).then(() => {
+                showSnackbar(`Opening mail app (also copied ${addr})`);
+              }).catch(() => {});
+            }
+          }
+        }, glyph, ' ', b.label || 'Link');
+        grid.appendChild(link);
       } else {
         grid.appendChild(el('button', { type: 'button', class: 'btn outlined sm', disabled: true }, glyph, ' ', b.label || 'Link'));
       }
@@ -498,6 +507,13 @@ export function renderFooterCard(container, siteSettings = {}) {
     );
     card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeCard(); } });
     anchor.appendChild(card);
+  };
+
+  openFooterContactFn = () => {
+    expanded = true;
+    renderTriggerOrCard(false);
+    container.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    setTimeout(() => anchor.querySelector('a, button')?.focus(), 200);
   };
 
   renderTriggerOrCard(false);

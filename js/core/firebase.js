@@ -1,6 +1,6 @@
 /**
  * Firebase Modular SDK wrapper (pinned via sdk-config.js).
- * Google Sign-In only, live multi-role session, RTDB CRUD, transactions, offline queue.
+ * Google Sign-In, live multi-role & tournament-ownership session, RTDB CRUD, transactions, offline queue.
  */
 import { SDK_URLS } from './sdk-config.js';
 import { detectInAppBrowser } from './dom.js';
@@ -22,7 +22,7 @@ export const session = {
   user: null,
   profile: null,
   isAdmin: false,
-  memberships: {},
+  memberships: {}, // { [tid]: { owner?: bool, organiser?: bool, scorer?: bool } }
   deviceId: (() => {
     let id = sessionStorage.getItem('vz_device_id');
     if (!id) {
@@ -53,8 +53,8 @@ export function getDb() { return fbDb; }
 
 export async function initFirebase(baseUrl = '.') {
   const [fbCfg, stCfg] = await Promise.all([
-    fetch(`${baseUrl}/firebase-config.json`).then((r) => r.json()),
-    fetch(`${baseUrl}/site-config.json`).then((r) => r.json())
+    fetch(`${baseUrl}/firebase-config.json`, { cache: 'no-cache' }).then((r) => r.json()),
+    fetch(`${baseUrl}/site-config.json`, { cache: 'no-cache' }).then((r) => r.json())
   ]);
   firebaseConfig = fbCfg;
   siteConfig = stCfg;
@@ -141,29 +141,37 @@ export async function initFirebase(baseUrl = '.') {
 }
 
 export function getUserRoles() {
-  const isApproved = session.profile?.status === 'approved';
+  const isApprovedUser = session.profile?.status === 'approved';
   let scorer = false;
   let organiser = false;
-  if (isApproved) {
-    for (const m of Object.values(session.memberships || {})) {
-      if (m?.scorer) scorer = true;
-      if (m?.organiser) organiser = true;
-    }
+  let owner = false;
+
+  for (const m of Object.values(session.memberships || {})) {
+    if (m?.owner) { owner = true; organiser = true; scorer = true; }
+    if (m?.scorer) scorer = true;
+    if (m?.organiser && (isApprovedUser || m?.owner)) organiser = true;
+  }
+  if (isApprovedUser) {
     if (session.profile?.roles?.scorer) scorer = true;
     if (session.profile?.roles?.organiser) organiser = true;
   }
+
   return {
     admin: session.isAdmin,
+    owner: session.isAdmin || owner,
     scorer: session.isAdmin || scorer,
     organiser: session.isAdmin || organiser,
-    approved: session.isAdmin || isApproved
+    approved: session.isAdmin || isApprovedUser || owner || scorer
   };
 }
 
 export function getAssignedTournaments(roleType) {
   const list = [];
   for (const [tid, m] of Object.entries(session.memberships || {})) {
-    if (m && m[roleType]) list.push(tid);
+    if (!m) continue;
+    if (roleType === 'organiser' && (m.organiser || m.owner)) list.push(tid);
+    else if (roleType === 'scorer' && (m.scorer || m.owner)) list.push(tid);
+    else if (m[roleType]) list.push(tid);
   }
   return list;
 }

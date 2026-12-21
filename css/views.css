@@ -362,3 +362,73 @@
   display: inline-block;
   border: 1px solid var(--md-outline-variant);
 }
+
+
+/* Mobile-First Compact Side-by-Side Live Hero (fits above the fold on 360px phones) */
+@media (max-width: 600px) {
+  .live-hero { padding: 14px 12px; border-radius: 22px; }
+  .hero-board { grid-template-columns: 1fr 1fr; gap: 8px; align-items: stretch; }
+  .hero-vs { display: none; }
+  .hero-team { padding: 12px 8px; gap: 6px; border-radius: 16px; }
+  .hero-team-name { font-size: 1rem; }
+  .hero-score { font-size: clamp(3rem, 15vw, 4.4rem); }
+  .home-hero { padding: 18px 16px; border-radius: 22px; }
+  .deck-arena { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .score-pad { padding: 12px 8px; gap: 8px; border-radius: 20px; }
+  .score-tap-zone { min-height: 126px; }
+  .deck-digits { font-size: clamp(3.5rem, 16vw, 5.5rem); }
+}
+
+/* Scorer Live Match-Day Note Strip */
+.match-note-strip {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-weight: 700;
+  font-size: var(--text-label);
+  text-align: center;
+}
+
+/* Public Committee Contact Cards */
+.committee-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+}
+
+/* Free Tournament Bottom Promo Banner */
+.free-promo-banner {
+  border-radius: var(--radius-xl);
+  padding: 22px 20px;
+  background: linear-gradient(135deg, var(--md-primary-container), var(--md-secondary-container));
+  color: var(--md-on-primary-container);
+  border: 1.5px solid var(--md-outline-variant);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+/* WhatsApp Action Button */
+.btn.whatsapp {
+  background: #128c4e;
+  color: #ffffff;
+  box-shadow: var(--shadow-1);
+}
+.btn.whatsapp:hover:not(:disabled) { filter: brightness(1.08); }
+
+/* Character Counter */
+.char-counter {
+  font-size: 0.875rem;
+  color: var(--md-on-surface-variant);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

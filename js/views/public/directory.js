@@ -1,14 +1,14 @@
 /**
- * Upgraded Public Homepage (#/)
- * - Create / Start Tournament quick-action hero banner
- * - Live Matches Happening Now (direct tap to individual match URLs)
- * - Ongoing, Upcoming, and Completed Tournaments with 10-day Poster thumbnails & Search
+ * Public Homepage (#/)
+ * - Advertises 100% FREE tournament creation with direct Create button for any user
+ * - Displays Live Matches Happening Now (direct tap to individual match URLs)
+ * - Displays Ongoing, Upcoming, and Completed approved tournaments using tiny <35KB thumbnails
  */
 import { el, clearNode, safeImg, getContrastColor, m3Icon } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { fetchColdNode, fetchRestNode } from '../../core/transport.js';
 import { resolveImageRef } from '../../core/media.js';
-import { getUserRoles, session } from '../../core/firebase.js';
+import { getUserRoles } from '../../core/firebase.js';
 import { emptyState } from '../../core/ui.js';
 
 export function mountDirectoryView(container) {
@@ -20,25 +20,16 @@ export function mountDirectoryView(container) {
 
   const roles = getUserRoles();
 
-  // Homepage Hero with Create / Start Tournament options
-  const heroActions = el('div', { class: 'btn-row' });
-  if (roles.admin) {
-    heroActions.appendChild(el('a', { class: 'btn filled lg', href: '#/admin/tournaments?create=1' }, m3Icon('plus'), t('home.createTournament')));
-    heroActions.appendChild(el('a', { class: 'btn tonal', href: '#/scorer' }, m3Icon('score'), t('home.openScorer')));
-  } else if (roles.scorer) {
-    heroActions.appendChild(el('a', { class: 'btn filled lg', href: '#/scorer' }, m3Icon('score'), t('home.openScorer')));
-    if (roles.organiser) heroActions.appendChild(el('a', { class: 'btn tonal', href: '#/organiser' }, m3Icon('megaphone'), t('org.title')));
-  } else if (roles.organiser) {
-    heroActions.appendChild(el('a', { class: 'btn filled lg', href: '#/organiser' }, m3Icon('megaphone'), t('org.title')));
-  } else {
-    heroActions.appendChild(el('a', { class: 'btn filled lg', href: '#/register' }, m3Icon('plus'), session.user ? t('auth.profile') : t('home.createTournament')));
-    if (!session.user) {
-      heroActions.appendChild(el('a', { class: 'btn tonal', href: '#/register' }, t('home.volunteerJoin')));
-    }
-  }
+  const heroActions = el('div', { class: 'btn-row' },
+    el('a', { class: 'btn filled lg', href: '#/create' }, m3Icon('plus'), t('home.createTournament'))
+  );
+  if (roles.scorer) heroActions.appendChild(el('a', { class: 'btn tonal', href: '#/scorer' }, m3Icon('score'), t('home.openScorer')));
+  if (roles.organiser) heroActions.appendChild(el('a', { class: 'btn tonal', href: '#/organiser' }, m3Icon('megaphone'), t('org.title')));
+  if (roles.admin) heroActions.appendChild(el('a', { class: 'btn outlined', href: '#/admin/tournaments' }, m3Icon('settings'), t('admin.title')));
 
   const heroBanner = el('section', { class: 'home-hero' },
     el('div', { class: 'home-hero-copy' },
+      el('div', {}, el('span', { class: 'badge success' }, t('home.freeBadge'))),
       el('h1', {}, t('home.heroTitle')),
       el('p', { class: 'muted' }, t('home.heroDesc'))
     ),
@@ -46,17 +37,12 @@ export function mountDirectoryView(container) {
   );
 
   const liveMatchesHost = el('div', { class: 'stack-sm' });
-
   const searchInput = el('input', {
     type: 'search',
     placeholder: t('app.search'),
     'aria-label': t('app.search'),
-    onInput: () => {
-      query = searchInput.value.trim().toLowerCase();
-      renderList();
-    }
+    onInput: () => { query = searchInput.value.trim().toLowerCase(); renderList(); }
   });
-
   const listHost = el('div', { class: 'stack' });
   const dirHeader = el('div', { class: 'row-between' },
     el('h2', {}, t('pub.directoryTitle')),
@@ -113,8 +99,10 @@ export function mountDirectoryView(container) {
     const grid = el('div', { class: 'grid-3' });
     for (const item of items) {
       const posterSlot = el('div');
-      if (item.posterRef) {
-        resolveImageRef(item.id, item.posterRef).then((src) => {
+      // Always prefer tiny <35KB thumbRef on Homepage to protect Spark 10GB/mo bandwidth!
+      const refToLoad = item.thumbRef || item.posterRef;
+      if (refToLoad) {
+        resolveImageRef(item.id, refToLoad).then((src) => {
           if (destroyed || !src) return;
           const img = safeImg(src, { alt: item.name, className: 'tourney-card-poster' });
           if (img) posterSlot.appendChild(img);
@@ -140,7 +128,10 @@ export function mountDirectoryView(container) {
   function renderList() {
     clearNode(listHost);
     const filtered = allItems.filter((item) => {
-      if (!item || item.status === 'draft' || item.status === 'archived') return false;
+      if (!item) return false;
+      // Hide unapproved, pending_approval, draft, and archived tournaments from public homepage
+      if (item.status === 'pending_approval' || item.status === 'draft' || item.status === 'archived') return false;
+      if (item.approved === false) return false;
       if (!query) return true;
       return `${item.name} ${item.venue || ''} ${item.slug}`.toLowerCase().includes(query);
     });
@@ -148,7 +139,9 @@ export function mountDirectoryView(container) {
     if (!filtered.length) {
       listHost.appendChild(emptyState({
         title: t('pub.directoryEmpty'),
-        subtitle: query ? 'Try clearing your search filter.' : 'Published tournaments will appear here automatically.'
+        subtitle: query ? 'Try clearing your search filter.' : 'Start your own local volleyball tournament page for free right now.',
+        actionLabel: query ? '' : t('home.createTournament'),
+        onAction: query ? null : () => { window.location.hash = '#/create'; }
       }));
       return;
     }
@@ -173,16 +166,10 @@ export function mountDirectoryView(container) {
         const liveMap = res.data || {};
         for (const [courtId, st] of Object.entries(liveMap)) {
           if (st && st.st && st.st !== 'idle') {
-            found.push({
-              tid: tr.id,
-              slug: tr.slug,
-              tourneyName: tr.name,
-              court: courtId,
-              ...st
-            });
+            found.push({ tid: tr.id, slug: tr.slug, tourneyName: tr.name, court: courtId, ...st });
           }
         }
-      } catch { /* ignore individual tournament error */ }
+      } catch { /* ignore */ }
     }));
     if (destroyed) return;
     liveMatches = found;
@@ -195,7 +182,7 @@ export function mountDirectoryView(container) {
       if (destroyed) return;
       allItems = raw ? Object.entries(raw).map(([id, v]) => ({ id, ...v })) : [];
       renderList();
-      const ongoing = allItems.filter((i) => i && i.status === 'live');
+      const ongoing = allItems.filter((i) => i && i.status === 'live' && i.approved !== false);
       if (ongoing.length) scanOngoingLiveMatches(ongoing);
     })
     .catch((err) => {

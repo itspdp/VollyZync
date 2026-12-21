@@ -7,7 +7,7 @@ import { el, clearNode } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { dbGet, dbUpdate, dbTransaction, session } from '../../core/firebase.js';
 import { DEFAULT_RULES, normalizeRules, createMatchState } from '../../engine/engine.js';
-import { createSearchableTeamSelect, createNumberStepper, emptyState, showSnackbar } from '../../core/ui.js';
+import { createSearchableTeamSelect, createNumberStepper, emptyState, showSnackbar, confirmDialog } from '../../core/ui.js';
 import { navigate } from '../../core/router.js';
 
 const RECENT_KEY = 'vz_recent_teams_v2';
@@ -162,6 +162,25 @@ export function mountSetupStepper(container, { tid, fixId = '' }) {
       const now = Date.now();
 
       const leasePath = `private/${tid}/leases/${draft.court}`;
+      const [existingLease, existingLive] = await Promise.all([
+        dbGet(leasePath).catch(() => null),
+        dbGet(`pub/${tid}/live/${draft.court}`).catch(() => null)
+      ]);
+      const heldByOther = existingLease && Number(existingLease.expiresAt || 0) > now && existingLease.deviceId !== session.deviceId;
+      const courtActive = existingLive && existingLive.st && existingLive.st !== 'idle';
+      if (heldByOther || courtActive) {
+        const who = existingLease?.holderName || 'Another scorer';
+        const ok = await confirmDialog({
+          title: `Court ${draft.court} already has an active match`,
+          message: heldByOther
+            ? `${who} is currently scoring on Court ${draft.court}. Starting a new match will take over and replace it.`
+            : `Court ${draft.court} still has an unfinished live match (${existingLive.aName} vs ${existingLive.bName}). Replace it?`,
+          confirmLabel: 'Take Over & Start',
+          cancelLabel: t('app.cancel'),
+          danger: true
+        });
+        if (!ok) { btn.disabled = false; return; }
+      }
       await dbTransaction(leasePath, () => ({
         holder: session.user.uid,
         holderName: holderName.slice(0, 40),

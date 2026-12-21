@@ -1,9 +1,10 @@
 /**
- * Admin Site Settings (Section 6.5 & 6.9)
- * Branding, default 6-colour seed, default language, Spark-Safe Hybrid polling defaults,
- * footer credit text + 10-20px font size slider, and 4 editable Footer Contact Card buttons.
+ * Super Admin Site Settings (v2.1)
+ * - Auto-Approve New Tournaments ON/OFF toggle
+ * - Admin WhatsApp Number for Organiser approval messages
+ * - 6-Colour seed presets, Spark-Safe Hybrid transport, Footer Credit + 4 editable Contact Buttons (supports mailto:, tel:, https://)
  */
-import { el, clearNode, isValidHttpsUrl, getContrastColor } from '../../core/dom.js';
+import { el, clearNode, isValidHttpsUrl, safeUrl, getContrastColor } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { dbGet, dbSet, getSiteConfig } from '../../core/firebase.js';
 import { showSnackbar } from '../../core/ui.js';
@@ -50,6 +51,9 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
       el('option', { value: 'en', selected: cfg.defaultLang !== 'hi' }, 'English (EN)'),
       el('option', { value: 'hi', selected: cfg.defaultLang === 'hi' }, 'Hindi (हिंदी)')
     );
+    const autoApproveSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: Boolean(cfg.autoApproveTournaments) });
+    const adminWaIn = el('input', { type: 'text', inputmode: 'tel', maxLength: 18, value: cfg.adminWhatsapp || '', placeholder: 'e.g. 919876543210' });
+
     const transMode = el('select', {},
       el('option', { value: 'spark-hybrid', selected: cfg.transportMode !== 'realtime-first' }, 'Spark-Safe Hybrid (Recommended for Free Spark Plan)'),
       el('option', { value: 'realtime-first', selected: cfg.transportMode === 'realtime-first' }, 'Realtime First (Only if <60 viewers or Blaze)')
@@ -66,26 +70,30 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
     const btnInputs = cfg.contactButtons.map((b, idx) => {
       const icSel = el('select', {}, ...ICONS.map((ic) => el('option', { value: ic, selected: b.icon === ic }, ic)));
       const lbIn = el('input', { type: 'text', maxLength: 24, value: b.label || '' });
-      const urIn = el('input', { type: 'url', value: b.url || '', placeholder: 'https://... or mailto:...' });
+      // Use type="text" so mailto: and tel: links are never blocked by browser URL validation
+      const urIn = el('input', { type: 'text', value: b.url || '', placeholder: 'https://..., mailto:..., or tel:...' });
       btnGrid.appendChild(el('div', { class: 'card tonal stack-sm' },
         el('strong', {}, `Contact Button #${idx + 1}`),
         el('div', { class: 'field' }, el('label', {}, 'Icon'), icSel),
         el('div', { class: 'field' }, el('label', {}, 'Label'), lbIn),
-        el('div', { class: 'field' }, el('label', {}, 'URL'), urIn)
+        el('div', { class: 'field' }, el('label', {}, 'URL (https://, mailto:, tel:)'), urIn)
       ));
       return { icSel, lbIn, urIn };
     });
 
     const saveBtn = el('button', {
-      type: 'button',
-      class: 'btn filled lg',
+      type: 'button', class: 'btn filled lg',
       onClick: async () => {
         if (!isValidHttpsUrl(logoUrl.value)) { showSnackbar('Logo URL must start with https://'); return; }
-        const contactButtons = btnInputs.map(({ icSel, lbIn, urIn }) => ({
-          icon: icSel.value,
-          label: lbIn.value.trim() || 'Link',
-          url: urIn.value.trim()
-        }));
+        const contactButtons = [];
+        for (const { icSel, lbIn, urIn } of btnInputs) {
+          const rawUrl = urIn.value.trim();
+          if (rawUrl && !safeUrl(rawUrl, { allowMailto: true, allowTel: true })) {
+            showSnackbar(`Invalid contact link "${rawUrl}". Use https://, mailto:, or tel:.`);
+            return;
+          }
+          contactButtons.push({ icon: icSel.value, label: lbIn.value.trim() || 'Link', url: rawUrl });
+        }
         const payload = {
           appName: appName.value.trim() || 'VollyZync',
           taglineEn: tagEn.value.trim(),
@@ -93,6 +101,8 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
           logoUrl: logoUrl.value.trim(),
           seedColor: seedCol.value,
           defaultLang: defLang.value,
+          autoApproveTournaments: autoApproveSw.checked,
+          adminWhatsapp: adminWaIn.value.trim(),
           transportMode: transMode.value,
           pollLiveMs: Math.max(2000, parseInt(pollLive.value, 10) || 5000),
           pollPausedMs: 15000,
@@ -110,6 +120,11 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
 
     root.append(
       el('h2', {}, t('nav.settings')),
+      el('div', { class: 'card stack-sm' },
+        el('h3', {}, 'Tournament Approval & Admin WhatsApp'),
+        el('div', { class: 'switch-row' }, el('span', { class: 'label' }, t('admin.autoApproveLabel')), autoApproveSw),
+        el('div', { class: 'field' }, el('label', {}, t('admin.adminWaLabel')), adminWaIn)
+      ),
       el('div', { class: 'card stack-sm' },
         el('h3', {}, 'Branding & Language'),
         el('div', { class: 'grid-2' },

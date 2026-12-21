@@ -149,6 +149,7 @@ export function mountObsOverlay(container, query = {}) {
       const tName = liveState.toTimer.team === 'A' ? liveState.aShort : liveState.bShort;
       alerts.appendChild(el('span', { class: 'obs-chip danger' }, `${t('pub.timeout')} ${tName} · ${formatTimeRemaining(liveState.toTimer.untilTs)}`));
     }
+    if (liveState.matchNote && String(liveState.matchNote).trim()) alerts.appendChild(el('span', { class: 'obs-match-note' }, liveState.matchNote));
     if (alerts.childNodes.length) lower.appendChild(alerts);
 
     const nameA = displayTeamName(liveState.aName, liveState.aShort);
