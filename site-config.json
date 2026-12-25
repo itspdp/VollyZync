@@ -1,54 +1,56 @@
 {
-  "appVersion": "2.1.0",
+  "appVersion": "2.2.0",
   "firebaseSdkVersion": "11.0.2",
   "adminBootstrapUid": "G70T07UXaKYo7PxbvklD77qcdhB3",
   "themePresets": [
     {
       "id": "emerald",
-      "nameEn": "Court Emerald",
-      "nameHi": "\u0915\u094b\u0930\u094d\u091f \u090f\u092e\u0930\u0932\u094d\u0921",
+      "nameEn": "Emerald",
+      "nameHi": "\u090f\u092e\u0930\u0932\u094d\u0921",
       "hex": "#1B6B52"
     },
     {
       "id": "blue",
-      "nameEn": "Championship Blue",
-      "nameHi": "\u091a\u0948\u0902\u092a\u093f\u092f\u0928\u0936\u093f\u092a \u092c\u094d\u0932\u0942",
+      "nameEn": "Blue",
+      "nameHi": "\u092c\u094d\u0932\u0942",
       "hex": "#1D4ED8"
     },
     {
       "id": "terracotta",
-      "nameEn": "Clay Terracotta",
-      "nameHi": "\u0915\u094d\u0932\u0947 \u091f\u0947\u0930\u093e\u0915\u094b\u091f\u093e",
+      "nameEn": "Clay",
+      "nameHi": "\u091f\u0947\u0930\u093e\u0915\u094b\u091f\u093e",
       "hex": "#B44324"
     },
     {
       "id": "indigo",
-      "nameEn": "Royal Indigo",
-      "nameHi": "\u0930\u0949\u092f\u0932 \u0907\u0902\u0921\u093f\u0917\u094b",
+      "nameEn": "Indigo",
+      "nameHi": "\u0907\u0902\u0921\u093f\u0917\u094b",
       "hex": "#4338CA"
     },
     {
       "id": "amber",
-      "nameEn": "Sunset Amber",
-      "nameHi": "\u0938\u0928\u0938\u0947\u091f \u090f\u092e\u094d\u092c\u0930",
+      "nameEn": "Amber",
+      "nameHi": "\u090f\u092e\u094d\u092c\u0930",
       "hex": "#B45309"
     },
     {
       "id": "crimson",
-      "nameEn": "Crimson Rose",
-      "nameHi": "\u0915\u094d\u0930\u093f\u092e\u0938\u0928 \u0930\u094b\u091c\u093c",
+      "nameEn": "Crimson",
+      "nameHi": "\u0915\u094d\u0930\u093f\u092e\u0938\u0928",
       "hex": "#BE123C"
     }
   ],
   "defaults": {
     "appName": "VollyZync",
-    "taglineEn": "Free Live Volleyball Scoring & Tournaments",
-    "taglineHi": "\u092b\u094d\u0930\u0940 \u0932\u093e\u0907\u0935 \u0935\u0949\u0932\u0940\u092c\u0949\u0932 \u0938\u094d\u0915\u094b\u0930\u093f\u0902\u0917 \u0914\u0930 \u091f\u0942\u0930\u094d\u0928\u093e\u092e\u0947\u0902\u091f",
+    "taglineEn": "Live Volleyball Scoring & Tournaments",
+    "taglineHi": "\u0932\u093e\u0907\u0935 \u0935\u0949\u0932\u0940\u092c\u0949\u0932 \u0938\u094d\u0915\u094b\u0930\u093f\u0902\u0917 \u0914\u0930 \u091f\u0942\u0930\u094d\u0928\u093e\u092e\u0947\u0902\u091f",
     "logoUrl": "",
     "seedColor": "#1B6B52",
     "defaultLang": "en",
     "transportMode": "spark-hybrid",
     "autoApproveTournaments": false,
+    "editLimitEnabled": true,
+    "defaultMaxEdits": 5,
     "adminWhatsapp": "",
     "pollLiveMs": 5000,
     "pollPausedMs": 15000,

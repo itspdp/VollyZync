@@ -99,7 +99,7 @@ export function mountAuthView(container) {
       }
     },
       el('h2', {}, t('auth.registerTitle')),
-      el('p', { class: 'muted' }, 'You can already create a free tournament above or apply as a scorer on any tournament page. Optionally request a platform-wide volunteer profile below:'),
+      el('p', { class: 'muted' }, 'You can already create a tournament above or apply as a scorer on any tournament page. Optionally request a volunteer profile below:'),
       el('div', { class: 'grid-2' }, scBtn, orBtn),
       el('div', { class: 'field' }, el('label', {}, t('auth.displayName')), nameInput, errEl),
       submitBtn

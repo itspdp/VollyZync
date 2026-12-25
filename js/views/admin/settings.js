@@ -1,13 +1,13 @@
 /**
- * Super Admin Site Settings (v2.1)
- * - Auto-Approve New Tournaments ON/OFF toggle
- * - Admin WhatsApp Number for Organiser approval messages
- * - 6-Colour seed presets, Spark-Safe Hybrid transport, Footer Credit + 4 editable Contact Buttons (supports mailto:, tel:, https://)
+ * Super Admin Site Settings (v2.2)
+ * - Auto-Approve New Tournaments ON/OFF
+ * - Global Info Edit Limit ON/OFF + Default Max Edits + Bulk Apply / Remove / Reset for ALL Tournaments
+ * - Admin WhatsApp Number, Branding, 6-Colour Seed, Spark Transport, Footer 4-Button Contact Card (mailto:/tel:/https:)
  */
 import { el, clearNode, isValidHttpsUrl, safeUrl, getContrastColor } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
-import { dbGet, dbSet, getSiteConfig } from '../../core/firebase.js';
-import { showSnackbar } from '../../core/ui.js';
+import { dbGet, dbSet, dbUpdate, getSiteConfig } from '../../core/firebase.js';
+import { showSnackbar, confirmDialog } from '../../core/ui.js';
 import { invalidateColdCache } from '../../core/transport.js';
 
 const ICONS = ['mail', 'github', 'whatsapp', 'instagram', 'phone', 'web', 'youtube', 'telegram'];
@@ -17,6 +17,30 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
   let destroyed = false;
   const root = el('div', { class: 'stack', style: { maxWidth: '780px' } });
   container.appendChild(root);
+
+  async function bulkUpdateAllTournaments(mode, defaultMax) {
+    const idx = (await dbGet('pub/index')) || {};
+    const tids = Object.keys(idx);
+    if (!tids.length) { showSnackbar('No tournaments found.'); return; }
+    const msg = mode === 'reset'
+      ? `Reset info edit count to 0 for all ${tids.length} tournament(s)?`
+      : (mode === 'remove' ? `Remove info edit limit (make unlimited) for all ${tids.length} tournament(s)?` : `Apply ${defaultMax}-edit info limit to all ${tids.length} tournament(s)?`);
+    const ok = await confirmDialog({ title: 'Update All Tournaments', message: msg, confirmLabel: 'Confirm', danger: false });
+    if (!ok) return;
+
+    const updates = {};
+    for (const tid of tids) {
+      if (mode === 'reset') updates[`pub/${tid}/meta/editCount`] = 0;
+      else if (mode === 'remove') updates[`pub/${tid}/meta/editLimitDisabled`] = true;
+      else {
+        updates[`pub/${tid}/meta/editLimitDisabled`] = false;
+        updates[`pub/${tid}/meta/maxEdits`] = defaultMax;
+      }
+    }
+    await dbUpdate(updates);
+    invalidateColdCache('pub/');
+    showSnackbar(`Updated ${tids.length} tournament(s) successfully!`);
+  }
 
   (async () => {
     const stCfg = getSiteConfig() || {};
@@ -37,11 +61,11 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
     const tagEn = el('input', { type: 'text', value: cfg.taglineEn || '' });
     const tagHi = el('input', { type: 'text', value: cfg.taglineHi || '' });
     const logoUrl = el('input', { type: 'url', value: cfg.logoUrl || '', placeholder: 'https://...' });
-    const seedCol = el('input', { type: 'color', value: cfg.seedColor || '#1B6B52', style: { width: '64px', height: '48px' } });
+    const seedCol = el('input', { type: 'color', value: cfg.seedColor || '#1B6B52', style: { width: '58px', height: '42px', padding: '2px' } });
     const presetRow = el('div', { class: 'row' },
       ...presets.slice(0, 6).map((p) => el('button', {
         type: 'button', class: 'chip',
-        style: { background: p.hex, color: getContrastColor(p.hex), minHeight: '40px' },
+        style: { background: p.hex, color: getContrastColor(p.hex) },
         onClick: () => { seedCol.value = p.hex; }
       }, p.nameEn.split(' ')[0])),
       seedCol
@@ -52,6 +76,8 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
       el('option', { value: 'hi', selected: cfg.defaultLang === 'hi' }, 'Hindi (हिंदी)')
     );
     const autoApproveSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: Boolean(cfg.autoApproveTournaments) });
+    const editLimitGlobalSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: cfg.editLimitEnabled !== false });
+    const defaultMaxIn = el('input', { type: 'number', min: '1', max: '99', value: String(cfg.defaultMaxEdits || 5) });
     const adminWaIn = el('input', { type: 'text', inputmode: 'tel', maxLength: 18, value: cfg.adminWhatsapp || '', placeholder: 'e.g. 919876543210' });
 
     const transMode = el('select', {},
@@ -70,7 +96,6 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
     const btnInputs = cfg.contactButtons.map((b, idx) => {
       const icSel = el('select', {}, ...ICONS.map((ic) => el('option', { value: ic, selected: b.icon === ic }, ic)));
       const lbIn = el('input', { type: 'text', maxLength: 24, value: b.label || '' });
-      // Use type="text" so mailto: and tel: links are never blocked by browser URL validation
       const urIn = el('input', { type: 'text', value: b.url || '', placeholder: 'https://..., mailto:..., or tel:...' });
       btnGrid.appendChild(el('div', { class: 'card tonal stack-sm' },
         el('strong', {}, `Contact Button #${idx + 1}`),
@@ -102,6 +127,8 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
           seedColor: seedCol.value,
           defaultLang: defLang.value,
           autoApproveTournaments: autoApproveSw.checked,
+          editLimitEnabled: editLimitGlobalSw.checked,
+          defaultMaxEdits: Math.max(1, parseInt(defaultMaxIn.value, 10) || 5),
           adminWhatsapp: adminWaIn.value.trim(),
           transportMode: transMode.value,
           pollLiveMs: Math.max(2000, parseInt(pollLive.value, 10) || 5000),
@@ -121,9 +148,18 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
     root.append(
       el('h2', {}, t('nav.settings')),
       el('div', { class: 'card stack-sm' },
-        el('h3', {}, 'Tournament Approval & Admin WhatsApp'),
+        el('h3', {}, 'Tournament Approval, Edit Limit & Admin WhatsApp'),
         el('div', { class: 'switch-row' }, el('span', { class: 'label' }, t('admin.autoApproveLabel')), autoApproveSw),
-        el('div', { class: 'field' }, el('label', {}, t('admin.adminWaLabel')), adminWaIn)
+        el('div', { class: 'switch-row' }, el('span', { class: 'label' }, t('admin.editLimitGlobal')), editLimitGlobalSw),
+        el('div', { class: 'grid-2' },
+          el('div', { class: 'field' }, el('label', {}, t('admin.defaultMaxEdits')), defaultMaxIn),
+          el('div', { class: 'field' }, el('label', {}, t('admin.adminWaLabel')), adminWaIn)
+        ),
+        el('div', { class: 'btn-row' },
+          el('button', { type: 'button', class: 'btn tonal sm', onClick: () => bulkUpdateAllTournaments('apply', Math.max(1, parseInt(defaultMaxIn.value, 10) || 5)) }, t('admin.applyLimitAll')),
+          el('button', { type: 'button', class: 'btn outlined sm', onClick: () => bulkUpdateAllTournaments('remove', 5) }, t('admin.removeLimitAll')),
+          el('button', { type: 'button', class: 'btn outlined sm', onClick: () => bulkUpdateAllTournaments('reset', 5) }, t('admin.resetEditsAll'))
+        )
       ),
       el('div', { class: 'card stack-sm' },
         el('h3', {}, 'Branding & Language'),

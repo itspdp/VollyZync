@@ -113,7 +113,7 @@ export function createLiveHero(container, { tid = '', slug = '', courts = ['1'],
 
     const topLeft = el('div', { class: 'row' });
     if (courtKeys.length > 1) {
-      const seg = el('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Courts' });
+      const seg = el('div', { class: 'tab-strip', role: 'tablist', 'aria-label': 'Courts' });
       for (const cid of courtKeys) {
         seg.appendChild(el('button', {
           type: 'button', role: 'tab', 'aria-selected': String(cid === currentCourt),

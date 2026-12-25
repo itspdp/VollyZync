@@ -1,6 +1,7 @@
 /**
- * Admin Workspace Shell — manages active tournament selection across Admin tabs,
- * forwards query flags (e.g. ?create=1 from Homepage CTA), and silently purges expired temp media.
+ * Super Admin Workspace Shell (v2.2)
+ * - Clean horizontal scrollable .tab-strip for all 8 Admin sections (works cleanly with stable bottom nav)
+ * - Active tournament selector for tournament-scoped tabs + auto expired media purge
  */
 import { el, clearNode } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
@@ -19,15 +20,35 @@ import { navigate } from '../../core/router.js';
 
 const SELECTED_TID_KEY = 'vz_admin_tid_v2';
 
-export function mountAdminShell(container, { section = 'tournaments', subId = '', query = {}, onSettingsChanged = null } = {}) {
+export function mountAdminShell(container, { section = 'tournaments', subId = '', query = {}, siteSettings = {}, onSettingsChanged = null } = {}) {
   clearNode(container);
   let destroyed = false;
   let unmountSub = null;
 
+  const adminTabs = [
+    { id: 'tournaments', label: t('nav.tournaments') },
+    { id: 'teams', label: t('nav.teams') },
+    { id: 'fixtures', label: t('nav.fixtures') },
+    { id: 'people', label: t('nav.people') },
+    { id: 'results', label: t('nav.results') },
+    { id: 'layout', label: t('nav.layout') },
+    { id: 'settings', label: t('nav.settings') },
+    { id: 'health', label: t('nav.health') }
+  ];
+
+  const tabStrip = el('div', { class: 'tab-strip', role: 'tablist' },
+    ...adminTabs.map((tb) => el('button', {
+      type: 'button',
+      role: 'tab',
+      'aria-selected': String(tb.id === section),
+      onClick: () => navigate(`#/admin/${tb.id}`)
+    }, tb.label))
+  );
+
   const root = el('div', { class: 'stack' });
   const bar = el('div', { class: 'row-between' });
   const body = el('div', { class: 'stack' });
-  root.append(bar, body);
+  root.append(bar, tabStrip, body);
   container.appendChild(root);
 
   const tournamentScoped = ['teams', 'fixtures', 'results', 'layout'].includes(section);
@@ -40,7 +61,6 @@ export function mountAdminShell(container, { section = 'tournaments', subId = ''
     if (activeTid && !idx[activeTid]) activeTid = list[0]?.id || '';
     if (activeTid) {
       localStorage.setItem(SELECTED_TID_KEY, activeTid);
-      // Silently clean up expired 24h promo images & expired 10-day posters in RTDB
       purgeExpiredMedia(activeTid, { includePosters: true });
     }
 
@@ -72,7 +92,7 @@ export function mountAdminShell(container, { section = 'tournaments', subId = ''
         title: 'Create a tournament first',
         subtitle: 'Teams, fixtures, results, and page layout belong to a tournament.',
         actionLabel: t('admin.newTournament'),
-        onAction: () => navigate('#/admin/tournaments?create=1')
+        onAction: () => navigate('#/create')
       }));
       return;
     }
@@ -81,6 +101,7 @@ export function mountAdminShell(container, { section = 'tournaments', subId = ''
       unmountSub = mountAdminTournaments(body, {
         autoCreate: query?.create === '1',
         reviewTid: query?.review || '',
+        siteSettings,
         onSelectTid: (id) => localStorage.setItem(SELECTED_TID_KEY, id)
       });
     } else if (section === 'teams') unmountSub = mountAdminTeams(body, { tid: activeTid });
@@ -90,7 +111,7 @@ export function mountAdminShell(container, { section = 'tournaments', subId = ''
     else if (section === 'layout') unmountSub = mountAdminLayoutBuilder(body, { tid: activeTid });
     else if (section === 'settings') unmountSub = mountAdminSettings(body, { onSettingsChanged });
     else if (section === 'health') unmountSub = mountAdminHealth(body);
-    else unmountSub = mountAdminTournaments(body, { autoCreate: false });
+    else unmountSub = mountAdminTournaments(body, { siteSettings });
   }
 
   init();

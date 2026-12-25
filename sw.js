@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vollyzync-shell-v2.2.0';
+const CACHE_NAME = 'vollyzync-shell-v2.3.0';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -28,8 +28,9 @@ const SHELL_ASSETS = [
   './js/views/scorer/my-matches.js',
   './js/views/scorer/setup-stepper.js',
   './js/views/scorer/deck.js',
-  './js/views/organiser/workspace.js',
+  './js/views/organiser/team-pool-board.js',
   './js/views/organiser/create-tournament.js',
+  './js/views/organiser/workspace.js',
   './js/views/admin/admin-shell.js',
   './js/views/admin/tournaments.js',
   './js/views/admin/teams.js',
@@ -62,10 +63,8 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for config files so updates to site-config.json / firebase-config.json take effect immediately
   if (url.pathname.endsWith('firebase-config.json') || url.pathname.endsWith('site-config.json')) {
     event.respondWith(
       fetch(req, { cache: 'no-cache' })

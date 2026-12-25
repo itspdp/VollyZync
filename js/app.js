@@ -1,17 +1,17 @@
 /**
- * VollyZync v2.1 — Unified Single-HTML Portal Orchestrator
- * Fixes & Upgrades:
- * - Offline banner updates immediately on language toggle & hides cleanly via [hidden]
- * - Leak-free Account Menu click listener (AbortController)
- * - Smart Scorer & Organiser navigation even when <tid> is omitted in hash
- * - Self-service Free Tournament Creation route (#/create)
+ * VollyZync v2.2 — Unified Single-HTML Portal Orchestrator
+ * - Minimal uncrowded Top Bar: [Back] [Logo + Full Brand Name] ... [Settings/Account/Theme/Install Menu]
+ * - Slim Sub-Header Strip: Route Context + Compact Other-Language Switch Pill
+ * - Gentle, dismissible PWA Install suggestion card (loaded ONLY after i18n is ready — never raw key!)
+ * - Stable Global Bottom Nav / Rail (Home, Score, Manage, Admin) — never shifts or traps the user
+ * - Smart onSessionChange guard: updates header/nav without wiping active forms or Create Success screen
  */
 import { el, clearNode, applySeedColor, safeImg, m3Icon } from './core/dom.js';
 import { initI18n, t, toggleLang, onLangChange, getLang, setLang } from './core/i18n.js';
 import { initFirebase, session, onSessionChange, getUserRoles, getAssignedTournaments, signOutUser, getSiteConfig } from './core/firebase.js';
 import { fetchColdNode } from './core/transport.js';
-import { startRouter, parseHash, navigate } from './core/router.js';
-import { renderFooterCard, renderThemeButton, openModal, emptyState } from './core/ui.js';
+import { startRouter, parseHash, navigate, goBack } from './core/router.js';
+import { renderFooterCard, renderSettingsMenu, openModal, emptyState } from './core/ui.js';
 
 import { mountDirectoryView } from './views/public/directory.js';
 import { mountTournamentView } from './views/public/tournament.js';
@@ -25,12 +25,14 @@ import { mountCreateTournamentView } from './views/organiser/create-tournament.j
 
 const THEME_MODE_KEY = 'vz_theme_mode_v2';
 const THEME_COLOR_KEY = 'vz_theme_color_v2';
+const INSTALL_DISMISSED_KEY = 'vz_install_dismissed_v2';
 
 let siteSettings = {};
 let activeUnmount = null;
 let lastRoute = parseHash(window.location.hash);
 let deferredInstallPrompt = null;
-let accountMenuAbort = null;
+let i18nReady = false;
+let lastAuthUid = '__init__';
 
 function getSavedMode() {
   const m = localStorage.getItem(THEME_MODE_KEY);
@@ -45,37 +47,97 @@ function applyThemeMode(mode) {
   const valid = ['light', 'dark', 'outdoor'].includes(mode) ? mode : 'light';
   document.documentElement.dataset.theme = valid;
   localStorage.setItem(THEME_MODE_KEY, valid);
-  refreshThemePicker();
+  refreshSettingsMenu();
 }
 
 function applyThemeColor(hex) {
   localStorage.setItem(THEME_COLOR_KEY, hex);
   applySeedColor(hex);
-  refreshThemePicker();
+  refreshSettingsMenu();
 }
 
 function toggleOutdoorTheme() {
   applyThemeMode(getSavedMode() === 'outdoor' ? 'light' : 'outdoor');
 }
 
-function refreshThemePicker() {
-  const slot = document.getElementById('theme-slot');
-  if (!slot) return;
+async function triggerPwaInstall() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt['prompt']();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  renderInstallBanner();
+  refreshSettingsMenu();
+}
+
+function renderInstallBanner() {
+  const slot = document.getElementById('install-banner-slot');
+  if (!slot || !i18nReady) return;
+  clearNode(slot);
+  const dismissed = sessionStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
+  if (!deferredInstallPrompt || dismissed || lastRoute.segments[0] === 'overlay') {
+    slot.hidden = true;
+    return;
+  }
+  slot.hidden = false;
+  slot.appendChild(el('div', { class: 'install-suggest-card' },
+    el('div', { class: 'stack-sm', style: { gap: '2px', flex: '1 1 220px' } },
+      el('strong', {}, t('app.installTitle')),
+      el('span', { class: 'label' }, t('app.installDesc'))
+    ),
+    el('div', { class: 'btn-row' },
+      el('button', { type: 'button', class: 'btn filled sm', onClick: triggerPwaInstall }, m3Icon('download'), t('app.installNow')),
+      el('button', {
+        type: 'button', class: 'btn text sm',
+        onClick: () => { sessionStorage.setItem(INSTALL_DISMISSED_KEY, '1'); slot.hidden = true; }
+      }, t('app.notNow'))
+    )
+  ));
+}
+
+function refreshSettingsMenu() {
+  const slot = document.getElementById('settings-menu-slot');
+  if (!slot || !i18nReady) return;
   const presets = getSiteConfig()?.themePresets || [
-    { id: 'emerald', nameEn: 'Court Emerald', nameHi: 'कोर्ट एमरल्ड', hex: '#1B6B52' },
-    { id: 'blue', nameEn: 'Championship Blue', nameHi: 'चैंपियनशिप ब्लू', hex: '#1D4ED8' },
-    { id: 'terracotta', nameEn: 'Clay Terracotta', nameHi: 'क्ले टेराकोटा', hex: '#B44324' },
-    { id: 'indigo', nameEn: 'Royal Indigo', nameHi: 'रॉयल इंडिगो', hex: '#4338CA' },
-    { id: 'amber', nameEn: 'Sunset Amber', nameHi: 'सनसेट एम्बर', hex: '#B45309' },
-    { id: 'crimson', nameEn: 'Crimson Rose', nameHi: 'क्रिमसन रोज़', hex: '#BE123C' }
+    { id: 'emerald', nameEn: 'Emerald', nameHi: 'एमरल्ड', hex: '#1B6B52' },
+    { id: 'blue', nameEn: 'Blue', nameHi: 'ब्लू', hex: '#1D4ED8' },
+    { id: 'terracotta', nameEn: 'Clay', nameHi: 'टेराकोटा', hex: '#B44324' },
+    { id: 'indigo', nameEn: 'Indigo', nameHi: 'इंडिगो', hex: '#4338CA' },
+    { id: 'amber', nameEn: 'Amber', nameHi: 'एम्बर', hex: '#B45309' },
+    { id: 'crimson', nameEn: 'Crimson', nameHi: 'क्रिमसन', hex: '#BE123C' }
   ];
-  renderThemeButton(slot, {
+  renderSettingsMenu(slot, {
+    user: session.user,
+    displayName: session.profile?.displayName || session.user?.displayName || '',
+    roles: getUserRoles(),
     presets,
     activeMode: getSavedMode(),
     activeHex: getSavedColor(),
+    canInstall: Boolean(deferredInstallPrompt),
     onPickMode: applyThemeMode,
-    onPickColor: applyThemeColor
+    onPickColor: applyThemeColor,
+    onInstall: triggerPwaInstall,
+    onSignOut: async () => { await signOutUser(); navigate('#/'); }
   });
+}
+
+function syncSubHeader(route) {
+  const langBtn = document.getElementById('lang-toggle-btn');
+  if (langBtn && i18nReady) langBtn.textContent = t('app.switchToOtherLang');
+
+  const crumb = document.getElementById('route-crumb');
+  if (!crumb || !i18nReady) return;
+  const [s0] = route.segments;
+  const map = {
+    '': t('nav.tournaments'),
+    create: t('create.title'),
+    t: t('nav.live'),
+    scorer: t('scorer.title'),
+    organiser: t('org.title'),
+    admin: t('admin.title'),
+    me: t('auth.profile'),
+    register: t('auth.signIn')
+  };
+  crumb.textContent = map[s0 || ''] || '';
 }
 
 function applySiteBranding(settings) {
@@ -95,147 +157,45 @@ function applySiteBranding(settings) {
   }
   const footer = document.getElementById('app-footer');
   if (footer) renderFooterCard(footer, siteSettings);
-  refreshThemePicker();
+  refreshSettingsMenu();
+  syncSubHeader(lastRoute);
+  renderInstallBanner();
 }
 
-function renderAccountSlot() {
-  const slot = document.getElementById('account-slot');
-  if (!slot) return;
-  if (accountMenuAbort) accountMenuAbort.abort();
-  accountMenuAbort = new AbortController();
-  clearNode(slot);
-
-  if (!session.user) {
-    slot.appendChild(el('a', { class: 'btn filled sm', href: '#/register' }, t('auth.signIn')));
-    return;
-  }
-
-  const roles = getUserRoles();
-  const displayName = session.profile?.displayName || session.user.displayName || 'User';
-  const initial = displayName.trim().charAt(0).toUpperCase() || 'U';
-  const avatar = el('span', { class: 'avatar-circle' });
-  const photo = safeImg(session.user.photoURL, { alt: displayName });
-  if (photo) avatar.appendChild(photo);
-  else avatar.textContent = initial;
-
-  const menu = el('div', { class: 'account-menu', hidden: true, role: 'menu' });
-  const chip = el('button', {
-    type: 'button',
-    class: 'avatar-chip',
-    'aria-haspopup': 'menu',
-    'aria-expanded': 'false',
-    onClick: (e) => {
-      e.stopPropagation();
-      const open = menu.hidden;
-      menu.hidden = !open;
-      chip.setAttribute('aria-expanded', String(open));
-    }
-  }, avatar, el('span', { style: { maxWidth: '90px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, displayName), '▾');
-
-  const closeMenu = () => { menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); };
-  document.addEventListener('click', (e) => { if (!slot.contains(e.target)) closeMenu(); }, { signal: accountMenuAbort.signal });
-  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenu(); chip.focus(); } });
-
-  menu.appendChild(el('div', { class: 'menu-header' },
-    el('strong', {}, displayName),
-    el('div', { class: 'label muted' }, roles.admin ? 'Super Admin' : (roles.organiser ? 'Organiser' : (roles.scorer ? 'Scorer' : 'Member')))
-  ));
-
-  menu.appendChild(el('div', { class: 'menu-section-label' }, t('auth.workspace')));
-  menu.appendChild(el('a', { class: 'menu-item', href: '#/', onClick: closeMenu }, m3Icon('trophy'), t('nav.tournaments')));
-  menu.appendChild(el('a', { class: 'menu-item', href: '#/create', onClick: closeMenu }, m3Icon('plus'), t('home.createTournament')));
-  if (roles.scorer) menu.appendChild(el('a', { class: 'menu-item', href: '#/scorer', onClick: closeMenu }, m3Icon('score'), t('scorer.title')));
-  if (roles.organiser) menu.appendChild(el('a', { class: 'menu-item', href: '#/organiser', onClick: closeMenu }, m3Icon('megaphone'), t('org.title')));
-  if (roles.admin) menu.appendChild(el('a', { class: 'menu-item', href: '#/admin/tournaments', onClick: closeMenu }, m3Icon('settings'), t('admin.title')));
-  menu.appendChild(el('a', { class: 'menu-item', href: '#/me', onClick: closeMenu }, m3Icon('users'), t('auth.profile')));
-
-  menu.appendChild(el('button', {
-    type: 'button',
-    class: 'menu-item danger',
-    onClick: async () => { closeMenu(); await signOutUser(); navigate('#/'); }
-  }, t('auth.signOut')));
-
-  slot.append(chip, menu);
-}
-
-const ORG_TABS = new Set(['details', 'teams', 'scorers', 'message', 'ticker', 'prizes', 'banners', 'share']);
-const SCORER_SUBS = new Set(['setup', 'share']);
-
-function getNavItems(route) {
-  const [rootSeg, seg1] = route.segments;
-  const roles = getUserRoles();
-
-  if (rootSeg === 'admin' && roles.admin) {
-    return [
-      { href: '#/admin/tournaments', ico: 'trophy', label: t('nav.tournaments') },
-      { href: '#/admin/teams', ico: 'users', label: t('nav.teams') },
-      { href: '#/admin/fixtures', ico: 'calendar', label: t('nav.fixtures') },
-      { href: '#/admin/people', ico: 'shield', label: t('nav.people') },
-      { href: '#/admin/results', ico: 'table', label: t('nav.results') },
-      { href: '#/admin/layout', ico: 'layout', label: t('nav.layout') },
-      { href: '#/admin/settings', ico: 'settings', label: t('nav.settings') },
-      { href: '#/admin/health', ico: 'health', label: t('nav.health') }
-    ];
-  }
-  if (rootSeg === 'scorer' && roles.scorer) {
-    const tid = (seg1 && !SCORER_SUBS.has(seg1)) ? seg1 : (getAssignedTournaments('scorer')[0] || '');
-    const tidPart = tid ? `/${encodeURIComponent(tid)}` : '';
-    return [
-      { href: `#/scorer${tidPart}`, ico: 'volleyball', label: t('nav.myMatches') },
-      { href: `#/scorer${tidPart}/setup`, ico: 'plus', label: t('nav.score') },
-      { href: `#/scorer${tidPart}/share`, ico: 'share', label: t('nav.shareLink') }
-    ];
-  }
-  if (rootSeg === 'organiser' && roles.organiser) {
-    const tid = (seg1 && !ORG_TABS.has(seg1)) ? seg1 : (getAssignedTournaments('organiser')[0] || '');
-    const tidPart = tid ? `/${encodeURIComponent(tid)}` : '';
-    return [
-      { href: `#/organiser${tidPart}/details`, ico: 'info', label: t('org.tabDetails') },
-      { href: `#/organiser${tidPart}/teams`, ico: 'users', label: t('nav.teams') },
-      { href: `#/organiser${tidPart}/scorers`, ico: 'shield', label: t('org.tabScorers') },
-      { href: `#/organiser${tidPart}/message`, ico: 'megaphone', label: t('org.tabPromo') },
-      { href: `#/organiser${tidPart}/share`, ico: 'share', label: t('nav.shareLink') }
-    ];
-  }
-  if (rootSeg === 't' && seg1) {
-    const base = `#/t/${encodeURIComponent(seg1)}`;
-    return [
-      { href: base, ico: 'live', label: t('nav.live') },
-      { href: `${base}/table`, ico: 'table', label: t('nav.table') },
-      { href: `${base}/fixtures`, ico: 'calendar', label: t('nav.fixtures') },
-      { href: `${base}/info`, ico: 'info', label: t('nav.info') }
-    ];
-  }
-  const items = [
-    { href: '#/', ico: 'trophy', label: t('nav.tournaments') },
-    { href: '#/create', ico: 'plus', label: t('home.createTournament') }
-  ];
-  if (roles.scorer) items.push({ href: '#/scorer', ico: 'score', label: t('scorer.title') });
-  if (roles.organiser) items.push({ href: '#/organiser', ico: 'megaphone', label: t('org.title') });
-  if (roles.admin) items.push({ href: '#/admin/tournaments', ico: 'settings', label: t('admin.title') });
-  return items;
-}
-
-function renderNavigation(route) {
+// Stable Global Navigation (NEVER shifts randomly or removes Home!)
+function renderGlobalNavigation(route) {
   const sideNav = document.getElementById('side-nav');
   const bottomNav = document.getElementById('bottom-nav');
-  const items = getNavItems(route);
-  const currentHash = window.location.hash || '#/';
+  if (!sideNav || !bottomNav) return;
+
+  const roles = getUserRoles();
+  const items = [{ key: 'home', href: '#/', ico: 'home', label: t('nav.home') }];
+  if (roles.scorer) items.push({ key: 'scorer', href: '#/scorer', ico: 'score', label: t('nav.score') });
+  if (roles.organiser) items.push({ key: 'organiser', href: '#/organiser', ico: 'megaphone', label: t('nav.manage') });
+  if (roles.admin) items.push({ key: 'admin', href: '#/admin/tournaments', ico: 'shield', label: t('nav.admin') });
 
   clearNode(sideNav);
   clearNode(bottomNav);
 
-  if (items.length <= 1) { sideNav.hidden = true; bottomNav.hidden = true; return; }
+  // If public viewer with only Home, hide redundant single-item bar cleanly
+  if (items.length <= 1) {
+    sideNav.hidden = true;
+    bottomNav.hidden = true;
+    return;
+  }
+
   sideNav.hidden = false;
   bottomNav.hidden = false;
 
-  for (const item of items) {
-    const active = currentHash === item.href || (item.href !== '#/' && currentHash.startsWith(item.href + '/'));
-    sideNav.appendChild(el('a', { href: item.href, class: 'side-nav-item', 'aria-current': active ? 'page' : null }, m3Icon(item.ico), el('span', {}, item.label)));
-  }
+  const seg0 = route.segments[0] || '';
+  const isActive = (key) => {
+    if (key === 'home') return seg0 === '' || seg0 === 't' || seg0 === 'create';
+    return seg0 === key;
+  };
 
-  for (const item of items.slice(0, 5)) {
-    const active = currentHash === item.href || (item.href !== '#/' && currentHash.startsWith(item.href + '/'));
+  for (const item of items) {
+    const active = isActive(item.key);
+    sideNav.appendChild(el('a', { href: item.href, class: 'side-nav-item', 'aria-current': active ? 'page' : null }, m3Icon(item.ico), el('span', {}, item.label)));
     bottomNav.appendChild(el('a', { href: item.href, class: 'bottom-nav-item', 'aria-current': active ? 'page' : null }, el('span', { class: 'nav-pill' }, m3Icon(item.ico)), el('span', {}, item.label)));
   }
 }
@@ -254,6 +214,9 @@ async function openTournamentSwitcher() {
   openModal({ title: t('nav.tournaments'), body: list });
 }
 
+const ORG_TABS = new Set(['details', 'teams', 'schedule', 'scorers', 'promo', 'message', 'ticker', 'prizes', 'banners', 'share']);
+const SCORER_SUBS = new Set(['setup', 'share']);
+
 async function renderRoute(route) {
   lastRoute = route;
   if (typeof activeUnmount === 'function') { activeUnmount(); activeUnmount = null; }
@@ -261,6 +224,7 @@ async function renderRoute(route) {
   const shellEl = document.getElementById('app-shell');
   const overlayRoot = document.getElementById('overlay-root');
   const mainEl = document.getElementById('main-content');
+  const backBtn = document.getElementById('back-nav-btn');
 
   if (route.segments[0] === 'overlay') {
     document.documentElement.dataset.mode = 'overlay';
@@ -283,8 +247,16 @@ async function renderRoute(route) {
   shellEl.hidden = false;
   overlayRoot.hidden = true;
 
-  renderAccountSlot();
-  renderNavigation(route);
+  // Contextual Back Button on every non-home route
+  if (backBtn) {
+    backBtn.hidden = route.segments.length === 0;
+    backBtn.setAttribute('aria-label', t('app.goBack'));
+  }
+
+  refreshSettingsMenu();
+  renderGlobalNavigation(route);
+  syncSubHeader(route);
+  renderInstallBanner();
 
   const switcherBtn = document.getElementById('tournament-switcher-btn');
   if (switcherBtn) switcherBtn.hidden = false;
@@ -309,7 +281,6 @@ async function renderRoute(route) {
 
   if (seg0 === 'scorer') {
     if (!session.user || !roles.scorer) { activeUnmount = mountAuthView(mainEl); return; }
-    // Handle missing <tid> cleanly when clicking bottom/side nav!
     const fallbackTid = getAssignedTournaments('scorer')[0] || '';
     if (seg1 === 'setup') {
       activeUnmount = fallbackTid
@@ -331,7 +302,6 @@ async function renderRoute(route) {
 
   if (seg0 === 'organiser') {
     if (!session.user || !roles.organiser) { activeUnmount = mountAuthView(mainEl); return; }
-    // Handle missing <tid> cleanly when clicking bottom/side nav!
     if (seg1 && ORG_TABS.has(seg1)) {
       activeUnmount = mountOrganiserWorkspace(mainEl, { activeTid: '', tab: seg1, siteSettings });
     } else {
@@ -348,6 +318,7 @@ async function renderRoute(route) {
         section: seg1 || 'tournaments',
         subId: seg2 || '',
         query: route.query,
+        siteSettings,
         onSettingsChanged: applySiteBranding
       });
     } catch {
@@ -363,11 +334,17 @@ async function renderRoute(route) {
 (async function boot() {
   applyThemeMode(getSavedMode());
 
+  const backBtn = document.getElementById('back-nav-btn');
+  if (backBtn) {
+    backBtn.appendChild(m3Icon('arrowLeft', 'lg'));
+    backBtn.addEventListener('click', () => goBack());
+  }
+
   const offlineBanner = document.getElementById('offline-banner');
   const syncOffline = () => {
     if (!offlineBanner) return;
     offlineBanner.hidden = navigator.onLine;
-    offlineBanner.textContent = navigator.onLine ? '' : t('app.offline');
+    offlineBanner.textContent = (!navigator.onLine && i18nReady) ? t('app.offline') : '';
   };
   window.addEventListener('online', syncOffline);
   window.addEventListener('offline', syncOffline);
@@ -375,24 +352,23 @@ async function renderRoute(route) {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
-  const installBtn = document.getElementById('pwa-install-btn');
+
+  // Capture PWA install event safely (renders ONLY after i18n is loaded!)
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
-    if (installBtn) { installBtn.hidden = false; installBtn.textContent = t('app.install'); }
-  });
-  installBtn?.addEventListener('click', async () => {
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt['prompt']();
-    await deferredInstallPrompt.userChoice;
-    deferredInstallPrompt = null;
-    installBtn.hidden = true;
+    if (i18nReady) {
+      renderInstallBanner();
+      refreshSettingsMenu();
+    }
   });
 
   await initFirebase('.');
   const remoteSettings = await fetchColdNode('site/settings', { ttlMs: 120000 }).catch(() => null);
   const defaultLang = remoteSettings?.defaultLang || getSiteConfig()?.defaults?.defaultLang || 'en';
   await initI18n(defaultLang, '.');
+  i18nReady = true;
+
   applySiteBranding(remoteSettings);
   syncOffline();
 
@@ -405,10 +381,22 @@ async function renderRoute(route) {
     renderRoute(lastRoute);
   });
 
+  // CRITICAL FIX: Never remount #/create when userMemberships updates mid-submission (preserves Success + WhatsApp Admin screen!)
   onSessionChange(() => {
-    renderAccountSlot();
-    renderRoute(lastRoute);
+    const uid = session.user?.uid || '';
+    const authChanged = uid !== lastAuthUid;
+    lastAuthUid = uid;
+    refreshSettingsMenu();
+    renderGlobalNavigation(lastRoute);
+
+    const seg0 = lastRoute.segments[0] || '';
+    if (seg0 === 'create' && !authChanged) return; // Keep active Create form / Success screen intact!
+    if (seg0 === 'scorer' && lastRoute.segments[2] === 'court' && !authChanged) return; // Never interrupt live scoring deck!
+    if (authChanged || seg0 === 'register' || seg0 === 'me' || seg0 === '' || seg0 === 'admin') {
+      renderRoute(lastRoute);
+    }
   });
 
+  lastAuthUid = session.user?.uid || '';
   startRouter(renderRoute);
 })();

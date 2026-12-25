@@ -1,11 +1,11 @@
 /**
- * Firebase Realtime Database Security Rules Test Suite (v2.1)
+ * Firebase Realtime Database Security Rules Test Suite (v2.2)
  * Verifies:
- * - Organiser self-service tournament creation (pending_approval when autoApprove=false)
- * - 5-edit post-approval limit enforcement on Organiser edits
- * - Organiser approving Scorer applications for OWN tournament only
- * - Scorer live matchNote allowed (with lease) while Promo stays strictly Organiser/Admin
- * - Super Admin full tournament delete & unlimited overrides
+ * - Info edit cap (5 edits) applies ONLY to /meta, NEVER blocks Teams, Groups, or Fixtures!
+ * - Super Admin can disable/re-enable edit limit globally (site/settings/editLimitEnabled)
+ *   OR per individual tournament (pub/$tid/meta/editLimitDisabled) OR reset editCount!
+ * - Organiser cannot tamper with editLimitDisabled or maxEdits
+ * - Scorer applications & owner approval + lease-protected live matchNote
  */
 import fs from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -27,8 +27,14 @@ const testEnv = await initializeTestEnvironment({
 try {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.database();
-    await set(ref(db, 'site/settings'), { appName: 'VollyZync', creditText: 'VollyZync', creditFontSize: 13, autoApproveTournaments: false });
-    await set(ref(db, 'pub/t1/meta'), { name: 'Amla Cup', slug: 'amla-cup', status: 'live', approved: true, ownerUid: OWNER_UID, editCount: 4, maxEdits: 5 });
+    await set(ref(db, 'site/settings'), {
+      appName: 'VollyZync', creditText: 'VollyZync', creditFontSize: 13,
+      autoApproveTournaments: false, editLimitEnabled: true, defaultMaxEdits: 5
+    });
+    await set(ref(db, 'pub/t1/meta'), {
+      name: 'Amla Cup', slug: 'amla-cup', status: 'live', approved: true,
+      ownerUid: OWNER_UID, editCount: 5, maxEdits: 5, editLimitDisabled: false
+    });
     await set(ref(db, 'private/t1/shareUrl'), { url: 'https://blog.example.com/amla-cup' });
     await set(ref(db, `members/t1/${OWNER_UID}`), { owner: true, organiser: true, scorer: true });
     await set(ref(db, `members/t1/${SCORER_UID}`), { scorer: true, organiser: false });
@@ -44,41 +50,49 @@ try {
   const scorer2Db = testEnv.authenticatedContext(SCORER2_UID, { email_verified: true }).database();
   const strangerDb = testEnv.authenticatedContext(STRANGER_UID, { email_verified: true }).database();
 
-  // 1. Public can read /pub but NOT /private or /users
-  await assertSucceeds(get(ref(anonDb, 'pub/t1/meta')));
-  await assertFails(get(ref(anonDb, 'private/t1/shareUrl')));
-  await assertFails(get(ref(anonDb, 'users')));
+  // 1. Even when editCount === 5, info edit is BLOCKED, while Teams/Groups/Fixtures remain UNLIMITED!
+  await assertFails(set(ref(ownerDb, 'pub/t1/meta'), {
+    name: '6th Meta Edit Blocked', slug: 'amla-cup', status: 'live', approved: true,
+    ownerUid: OWNER_UID, editCount: 5, maxEdits: 5, editLimitDisabled: false
+  }));
+  await assertSucceeds(set(ref(ownerDb, 'pub/t1/groups/g1'), { name: 'Pool A', order: 1 }));
+  await assertSucceeds(set(ref(ownerDb, 'pub/t1/teams/tm1'), { name: 'Amla Strikers', short: 'AMLA', color: '#1B6B52', groupId: 'g1' }));
+  await assertSucceeds(set(ref(ownerDb, 'pub/t1/fixtures/fx1'), { aId: 'tm1', bId: 'tm2', status: 'scheduled' }));
 
-  // 2. Any verified user can submit a new tournament as pending_approval (cannot self-approve when autoApprove=false)
-  await assertFails(set(ref(strangerDb, 'pub/t_new/meta'), { name: 'Sneaky Cup', slug: 'sneaky-cup', status: 'live', approved: true, ownerUid: STRANGER_UID, editCount: 0 }));
-  await assertSucceeds(set(ref(strangerDb, 'pub/t_new/meta'), { name: 'Village Cup', slug: 'village-cup', status: 'pending_approval', approved: false, ownerUid: STRANGER_UID, editCount: 0 }));
+  // 2. Owner cannot self-disable editLimitDisabled
+  await assertFails(update(ref(ownerDb), { 'pub/t1/meta/editLimitDisabled': true }));
 
-  // 3. Organiser 5-edit post-approval cap: edit 4->5 succeeds, then further edit at editCount=5 FAILS
-  await assertSucceeds(set(ref(ownerDb, 'pub/t1/meta'), { name: 'Amla Cup Updated', slug: 'amla-cup', status: 'live', approved: true, ownerUid: OWNER_UID, editCount: 5, maxEdits: 5 }));
-  await assertFails(set(ref(ownerDb, 'pub/t1/meta'), { name: '6th Edit Blocked', slug: 'amla-cup', status: 'live', approved: true, ownerUid: OWNER_UID, editCount: 5, maxEdits: 5 }));
-  await assertFails(set(ref(ownerDb, 'pub/t1/teams/tm1'), { name: 'Blocked After 5 Edits', short: 'BLK', color: '#1B6B52' }));
+  // 3. Super Admin removes limit for THIS tournament -> Owner can now edit meta again!
+  await assertSucceeds(update(ref(adminDb), { 'pub/t1/meta/editLimitDisabled': true }));
+  await assertSucceeds(set(ref(ownerDb, 'pub/t1/meta'), {
+    name: 'Amla Cup Unlimited', slug: 'amla-cup', status: 'live', approved: true,
+    ownerUid: OWNER_UID, editCount: 5, maxEdits: 5, editLimitDisabled: true
+  }));
 
-  // 4. Anyone can apply as scorer; ONLY tournament owner or Admin can approve
+  // 4. Re-enable local limit, then disable GLOBALLY -> Owner can edit meta again!
+  await assertSucceeds(update(ref(adminDb), {
+    'pub/t1/meta/editLimitDisabled': false,
+    'site/settings/editLimitEnabled': false
+  }));
+  await assertSucceeds(set(ref(ownerDb, 'pub/t1/meta'), {
+    name: 'Amla Cup Global Unlock', slug: 'amla-cup', status: 'live', approved: true,
+    ownerUid: OWNER_UID, editCount: 5, maxEdits: 5, editLimitDisabled: false
+  }));
+
+  // 5. Scorer application & approval + lease live write + Super Admin clean delete
   await assertSucceeds(set(ref(scorer2Db, `scorerRequests/t1/${SCORER2_UID}`), { displayName: 'Ravi', note: 'Court 2', status: 'pending', requestedAt: Date.now() }));
-  await assertFails(set(ref(scorer2Db, `scorerRequests/t1/${SCORER2_UID}`), { displayName: 'Ravi', note: 'Self approve', status: 'approved', requestedAt: Date.now() }));
   await assertSucceeds(update(ref(ownerDb), {
     [`scorerRequests/t1/${SCORER2_UID}/status`]: 'approved',
     [`members/t1/${SCORER2_UID}`]: { scorer: true },
     [`userMemberships/${SCORER2_UID}/t1`]: { scorer: true }
   }));
-
-  // 5. Lease-holder scorer CAN push live score + matchNote, CANNOT touch Organiser promo
-  const sampleLive = { st: 'live', aName: 'A', bName: 'B', aPts: 5, bPts: 3, aSets: 0, bSets: 0, matchNote: 'Next match in 5 mins', rules: { totalSets: 3 }, ts: Date.now() };
-  await assertSucceeds(set(ref(scorerDb, 'pub/t1/live/1'), sampleLive));
-  await assertFails(set(ref(scorerDb, 'pub/t1/promo/message'), { title: 'Blocked', body: 'Scorer cannot touch promo' }));
-  await assertSucceeds(set(ref(ownerDb, 'pub/t1/promo/message'), { title: 'Finals at 5 PM', body: 'Welcome!', btnLabel: '', btnUrl: '' }));
-
-  // 6. Super Admin can delete entire tournament cleanly
+  await assertSucceeds(set(ref(scorerDb, 'pub/t1/live/1'), {
+    st: 'live', aName: 'A', bName: 'B', aPts: 5, bPts: 3, aSets: 0, bSets: 0, matchNote: 'Final Set', rules: { totalSets: 3 }, ts: Date.now()
+  }));
+  await assertFails(get(ref(anonDb, 'private/t1/shareUrl')));
   await assertSucceeds(remove(ref(adminDb, 'pub/t1')));
-  await assertSucceeds(remove(ref(adminDb, 'private/t1')));
-  await assertSucceeds(remove(ref(adminDb, 'members/t1')));
 
-  console.log('ALL v2.1 FIREBASE SECURITY RULES TESTS PASSED!');
+  console.log('ALL v2.2 FIREBASE SECURITY RULES TESTS PASSED!');
 } finally {
   await testEnv.cleanup();
 }

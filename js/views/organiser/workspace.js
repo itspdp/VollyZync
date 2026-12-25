@@ -1,33 +1,35 @@
 /**
- * Organiser Workspace (v2.1)
- * For tournament owners & assigned organisers:
- * 1. Details (Edit tournament details, description 1000 chars, poster, 3 contacts — enforces 5-edit cap after approval)
- * 2. Teams & Fixtures (Group-wise / No-Group teams + guarded blank-time Round-Robin — counts toward 5-edit cap after approval)
- * 3. Scorers (Approve / Reject / Remove Scorer applications for THIS tournament)
- * 4. Promo (Message, Ticker, Prizes, Break Banners — strictly Organiser/Admin only)
- * 5. Share Link (Unique Tournament URL + Admin Blogger URL + QR + WhatsApp Admin if pending)
+ * Organiser Workspace (v2.2)
+ * - Clean horizontal scrollable .tab-strip (Info, Teams, Schedule, Scorers, Promo, Share)
+ * - Info edits respect global & per-tournament 5-edit limit
+ * - Teams, Pools, Schedule (per-pool RR + manual Add Match), Scorer Approvals, and Promo are UNLIMITED (0 edits spent!)
  */
 import {
   el, clearNode, safeUrl, isValidHttpsUrl, isValidImageRef, randomId,
-  sanitizePhoneDigits, getContrastColor, m3Icon
+  sanitizePhoneDigits, m3Icon
 } from '../../core/dom.js';
 import { purgeExpiredMedia } from '../../core/media.js';
 import { t } from '../../core/i18n.js';
 import { session, getAssignedTournaments, dbGet, dbSet, dbUpdate, dbRemove, getSiteConfig } from '../../core/firebase.js';
 import { generateRoundRobinFixtures, FIXTURE_LIMITS } from '../../engine/engine.js';
-import { emptyState, showSnackbar, createImagePicker, openModal, confirmDialog, openSupportCard } from '../../core/ui.js';
+import {
+  emptyState, showSnackbar, createImagePicker, openModal,
+  confirmDialog, openSupportCard, createSearchableTeamSelect
+} from '../../core/ui.js';
 import { invalidateColdCache } from '../../core/transport.js';
 import { createQrSvg } from '../../core/qr.js';
 import { navigate } from '../../core/router.js';
-
-const PALETTE = ['#1B6B52', '#1D4ED8', '#B44324', '#4338CA', '#B45309', '#BE123C', '#0F766E', '#7C3AED'];
+import { createTeamPoolBoard } from './team-pool-board.js';
 
 export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'details', siteSettings = {} } = {}) {
   clearNode(container);
   let destroyed = false;
   let currentTid = activeTid;
-  const validTabs = ['details', 'teams', 'scorers', 'message', 'ticker', 'prizes', 'banners', 'share'];
+  const validTabs = ['details', 'teams', 'schedule', 'scorers', 'promo', 'share'];
   let currentTab = validTabs.includes(tab) ? tab : 'details';
+  let promoSub = ['message', 'ticker', 'prizes', 'banners'].includes(tab) ? tab : 'message';
+  if (['message', 'ticker', 'prizes', 'banners'].includes(tab)) currentTab = 'promo';
+
   let validTournaments = [];
   let meta = {};
   let promo = { message: { title: '', body: '', btnLabel: '', btnUrl: '' }, ticker: [], prizes: [], banners: [] };
@@ -41,10 +43,12 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
   container.appendChild(root);
 
   const isOwnerOrAdmin = () => session.isAdmin || (meta?.ownerUid === session.user?.uid);
-  const maxEdits = () => Number(meta?.maxEdits || 5);
+  const globalLimitEnabled = () => siteSettings?.editLimitEnabled !== false;
+  const limitActiveForThisTourney = () => !session.isAdmin && Boolean(meta?.approved) && globalLimitEnabled() && !meta?.editLimitDisabled;
+  const maxEdits = () => Number(meta?.maxEdits || siteSettings?.defaultMaxEdits || 5);
   const editsUsed = () => Number(meta?.editCount || 0);
   const editsLeft = () => Math.max(0, maxEdits() - editsUsed());
-  const isLockedAfter5 = () => !session.isAdmin && Boolean(meta?.approved) && editsUsed() >= maxEdits();
+  const isInfoLocked = () => limitActiveForThisTourney() && editsUsed() >= maxEdits();
 
   function normalizePromo(raw) {
     const p = raw || {};
@@ -55,11 +59,6 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
       banners: Array.isArray(p.banners) ? p.banners : Object.values(p.banners || {}),
       hiddenByAdmin: p.hiddenByAdmin || {}
     };
-  }
-
-  function nextEditUpdate() {
-    if (session.isAdmin || !meta?.approved) return {};
-    return { [`pub/${currentTid}/meta/editCount`]: editsUsed() + 1 };
   }
 
   async function reloadCurrentTournament() {
@@ -83,25 +82,26 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     renderWorkspace();
   }
 
-  function renderLockedBanner() {
-    return el('div', { class: 'status-banner error', style: { borderRadius: 'var(--radius-lg)' } },
-      el('span', {}, t('org.editsLocked')),
-      el('button', { type: 'button', class: 'btn filled sm', onClick: () => openSupportCard() }, t('pub.contactSupport'))
-    );
-  }
-
-  // ==================== 1. Details Tab (5-Edit Cap) ====================
+  // ==================== 1. Info Tab (ONLY tab subject to 5-edit limit) ====================
   function renderDetailsTab(host) {
     if (!isOwnerOrAdmin()) {
-      host.appendChild(el('div', { class: 'card tonal' }, 'Only the tournament creator or Admin can edit core tournament details.'));
+      host.appendChild(el('div', { class: 'card tonal' }, 'Only the tournament creator or Admin can edit tournament info.'));
       return;
     }
 
-    const locked = isLockedAfter5();
-    if (locked) host.appendChild(renderLockedBanner());
-    else if (meta.approved && !session.isAdmin) {
-      host.appendChild(el('div', { class: 'status-banner info', style: { borderRadius: 'var(--radius-lg)' } },
+    const locked = isInfoLocked();
+    if (locked) {
+      host.appendChild(el('div', { class: 'status-banner error', style: { borderRadius: 'var(--radius-md)' } },
+        el('span', {}, t('org.editsLocked')),
+        el('button', { type: 'button', class: 'btn filled sm', onClick: () => openSupportCard() }, t('pub.contactSupport'))
+      ));
+    } else if (limitActiveForThisTourney()) {
+      host.appendChild(el('div', { class: 'status-banner info', style: { borderRadius: 'var(--radius-md)' } },
         el('span', {}, t('org.editsLeft', { left: editsLeft(), max: maxEdits() }))
+      ));
+    } else if (meta.approved && !session.isAdmin) {
+      host.appendChild(el('div', { class: 'status-banner info', style: { borderRadius: 'var(--radius-md)' } },
+        el('span', {}, t('org.editsUnlimited'))
       ));
     }
 
@@ -126,17 +126,15 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
       ...['upcoming', 'live', 'completed'].map((st) => el('option', { value: st, selected: meta.status === st }, st.toUpperCase()))
     );
 
-    const cInputs = contacts.map((c, idx) => {
-      const nIn = el('input', { type: 'text', maxLength: 50, value: c.name || '', disabled: locked });
-      const pIn = el('input', { type: 'text', maxLength: 18, value: c.phone || '', disabled: locked });
-      return { nIn, pIn, role: idx === 0 ? 'whatsapp' : 'committee' };
-    });
+    const cInputs = contacts.map((c, idx) => ({
+      role: idx === 0 ? 'whatsapp' : 'committee',
+      nIn: el('input', { type: 'text', maxLength: 50, value: c.name || '', disabled: locked }),
+      pIn: el('input', { type: 'text', maxLength: 18, value: c.phone || '', disabled: locked })
+    }));
 
     const posterPicker = locked ? null : createImagePicker({
-      tid: currentTid,
-      value: nextPosterRef,
-      policyKey: 'poster',
-      label: 'Tournament Poster (max 5 MB · 10-day expiry)',
+      tid: currentTid, value: nextPosterRef, policyKey: 'poster',
+      label: t('create.posterLabel'),
       onChange: (ref, thb) => { nextPosterRef = ref; nextThumbRef = thb || ref; }
     });
 
@@ -151,37 +149,23 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
         }
         saveBtn.disabled = true;
         try {
-          const nextEditCount = (!session.isAdmin && meta.approved) ? editsUsed() + 1 : editsUsed();
+          const nextEditCount = limitActiveForThisTourney() ? editsUsed() + 1 : editsUsed();
           const nextStatus = meta.approved ? statusSel.value : meta.status;
           const updatedMeta = {
-            ...meta,
-            name: nameIn.value.trim(),
-            description: descIn.value.trim().slice(0, 1000),
-            aboutEn: descIn.value.trim().slice(0, 1000),
-            venue: venueIn.value.trim(),
-            mapUrl: mapIn.value.trim(),
-            startDate: startIn.value,
-            endDate: endIn.value,
-            status: nextStatus,
-            contacts: cleanContacts,
-            posterRef: nextPosterRef,
-            thumbRef: nextThumbRef,
+            ...meta, name: nameIn.value.trim(),
+            description: descIn.value.trim().slice(0, 1000), aboutEn: descIn.value.trim().slice(0, 1000),
+            venue: venueIn.value.trim(), mapUrl: mapIn.value.trim(),
+            startDate: startIn.value, endDate: endIn.value, status: nextStatus,
+            contacts: cleanContacts, posterRef: nextPosterRef, thumbRef: nextThumbRef,
             editCount: nextEditCount
           };
           const datesStr = [startIn.value, endIn.value].filter(Boolean).join(' – ');
           await dbUpdate({
             [`pub/${currentTid}/meta`]: updatedMeta,
             [`pub/index/${currentTid}`]: {
-              slug: meta.slug,
-              name: updatedMeta.name,
-              dates: datesStr,
-              venue: updatedMeta.venue,
-              status: updatedMeta.status,
-              approved: Boolean(meta.approved),
-              ownerUid: meta.ownerUid,
-              accentColor: meta.accentColor || '#1B6B52',
-              posterRef: nextPosterRef,
-              thumbRef: nextThumbRef,
+              slug: meta.slug, name: updatedMeta.name, dates: datesStr, venue: updatedMeta.venue,
+              status: updatedMeta.status, approved: Boolean(meta.approved), ownerUid: meta.ownerUid,
+              accentColor: meta.accentColor || '#1B6B52', posterRef: nextPosterRef, thumbRef: nextThumbRef,
               activeCourts: (meta.courts || ['1']).length
             }
           });
@@ -197,74 +181,170 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     }, t('app.save'));
 
     host.appendChild(el('div', { class: 'card stack-sm' },
-      el('div', { class: 'field' }, el('label', {}, 'Tournament Name'), nameIn),
-      meta.approved ? el('div', { class: 'field' }, el('label', {}, 'Tournament Status'), statusSel) : null,
+      el('div', { class: 'field' }, el('label', {}, t('create.nameLabel')), nameIn),
+      meta.approved ? el('div', { class: 'field' }, el('label', {}, 'Status'), statusSel) : null,
       el('div', { class: 'field' }, el('label', {}, t('create.descLabel')), descIn, descCounter),
       el('div', { class: 'grid-2' },
-        el('div', { class: 'field' }, el('label', {}, 'Start Date'), startIn),
-        el('div', { class: 'field' }, el('label', {}, 'End Date'), endIn)
+        el('div', { class: 'field' }, el('label', {}, t('create.startDate')), startIn),
+        el('div', { class: 'field' }, el('label', {}, t('create.endDate')), endIn)
       ),
       el('div', { class: 'grid-2' },
-        el('div', { class: 'field' }, el('label', {}, 'Venue'), venueIn),
-        el('div', { class: 'field' }, el('label', {}, 'Map Link (https://)'), mapIn)
+        el('div', { class: 'field' }, el('label', {}, t('create.venueLabel')), venueIn),
+        el('div', { class: 'field' }, el('label', {}, t('create.mapLabel')), mapIn)
       ),
       posterPicker ? posterPicker.node : null,
-      el('h3', { style: { marginTop: '8px' } }, t('create.contactsTitle')),
+      el('h3', { style: { marginTop: '6px' } }, t('create.contactsTitle')),
       ...cInputs.map(({ nIn, pIn }, i) => el('div', { class: 'grid-2' },
-        el('div', { class: 'field' }, el('label', {}, i === 0 ? 'Primary WhatsApp Name' : `Member ${i + 1} Name`), nIn),
-        el('div', { class: 'field' }, el('label', {}, i === 0 ? 'Primary WhatsApp Phone' : `Member ${i + 1} Phone`), pIn)
+        el('div', { class: 'field' }, el('label', {}, i === 0 ? t('create.primaryWaName') : (i === 1 ? t('create.member2Name') : t('create.member3Name'))), nIn),
+        el('div', { class: 'field' }, el('label', {}, i === 0 ? t('create.primaryWaPhone') : (i === 1 ? t('create.member2Phone') : t('create.member3Phone'))), pIn)
       )),
       saveBtn
     ));
   }
 
-  // ==================== 2. Teams & Guarded Fixtures Tab (5-Edit Cap) ====================
+  // ==================== 2. Teams & Pools Tab (UNLIMITED — 0 edits spent!) ====================
   function renderTeamsTab(host) {
     if (!isOwnerOrAdmin()) {
-      host.appendChild(el('div', { class: 'card tonal' }, 'Only the tournament creator or Admin can edit teams and fixtures.'));
+      host.appendChild(el('div', { class: 'card tonal' }, 'Only the tournament creator or Admin can manage teams & pools.'));
       return;
     }
-    const locked = isLockedAfter5();
-    if (locked) host.appendChild(renderLockedBanner());
-    else if (meta.approved && !session.isAdmin) {
-      host.appendChild(el('div', { class: 'status-banner info', style: { borderRadius: 'var(--radius-lg)' } },
-        el('span', {}, `${t('org.editsLeft', { left: editsLeft(), max: maxEdits() })} — Each save here uses 1 edit.`)
-      ));
+
+    host.appendChild(el('p', { class: 'label muted' }, t('org.teamsUnlimitedHint')));
+    const boardHost = el('div', { class: 'stack' });
+    host.appendChild(boardHost);
+
+    createTeamPoolBoard(boardHost, {
+      useGroups: meta.useGroups === true || groups.length > 0,
+      groups,
+      teams,
+      onChangeMode: async (nextUse) => {
+        const updates = {};
+        if (nextUse && !groups.length) {
+          const gA = randomId('grp') + 'a';
+          const gB = randomId('grp') + 'b';
+          updates[`pub/${currentTid}/groups/${gA}`] = { name: 'Pool A', order: 1 };
+          updates[`pub/${currentTid}/groups/${gB}`] = { name: 'Pool B', order: 2 };
+          teams.forEach((tm, idx) => {
+            if (!tm.groupId) updates[`pub/${currentTid}/teams/${tm.id}/groupId`] = idx % 2 === 0 ? gA : gB;
+          });
+        } else if (!nextUse && groups.length) {
+          // Keep teams, clear pool assignments & remove empty pools cleanly
+          for (const g of groups) updates[`pub/${currentTid}/groups/${g.id}`] = null;
+          for (const tm of teams) updates[`pub/${currentTid}/teams/${tm.id}/groupId`] = '';
+        }
+        if (Object.keys(updates).length) await dbUpdate(updates);
+        invalidateColdCache(`pub/${currentTid}`);
+        await reloadCurrentTournament();
+      },
+      onAddGroup: async (name) => {
+        await dbSet(`pub/${currentTid}/groups/${randomId('grp')}`, { name: name.slice(0, 40), order: groups.length + 1 });
+        invalidateColdCache(`pub/${currentTid}`);
+        showSnackbar(`${name} added.`);
+        reloadCurrentTournament();
+      },
+      onDeleteGroup: async (gid) => {
+        const updates = { [`pub/${currentTid}/groups/${gid}`]: null };
+        teams.forEach((tm) => { if (tm.groupId === gid) updates[`pub/${currentTid}/teams/${tm.id}/groupId`] = ''; });
+        await dbUpdate(updates);
+        invalidateColdCache(`pub/${currentTid}`);
+        reloadCurrentTournament();
+      },
+      onAddTeams: async (list) => {
+        const updates = {};
+        list.forEach((tm) => {
+          updates[`pub/${currentTid}/teams/${tm.id}`] = {
+            name: tm.name, short: tm.short, color: tm.color, logoUrl: '', groupId: tm.groupId || '', order: tm.order
+          };
+        });
+        await dbUpdate(updates);
+        invalidateColdCache(`pub/${currentTid}`);
+        showSnackbar(list.length === 1 ? `${list[0].name} added.` : `Added ${list.length} teams.`);
+        reloadCurrentTournament();
+      },
+      onMoveTeam: async (teamId, newGid) => {
+        await dbUpdate({ [`pub/${currentTid}/teams/${teamId}/groupId`]: newGid });
+        invalidateColdCache(`pub/${currentTid}`);
+        reloadCurrentTournament();
+      },
+      onDeleteTeam: async (teamId) => {
+        await dbRemove(`pub/${currentTid}/teams/${teamId}`);
+        invalidateColdCache(`pub/${currentTid}`);
+        reloadCurrentTournament();
+      }
+    });
+  }
+
+  // ==================== 3. Schedule (Fixtures) Tab (Per-Pool RR + Manual Add Match — UNLIMITED!) ====================
+  function renderScheduleTab(host) {
+    if (!isOwnerOrAdmin()) {
+      host.appendChild(el('div', { class: 'card tonal' }, 'Only the tournament creator or Admin can manage fixtures.'));
+      return;
     }
 
     const teamName = (id) => teams.find((x) => x.id === id)?.name || id;
 
-    function openBulkTeams() {
-      const area = el('textarea', { rows: 7, placeholder: 'One team name per line...' });
-      const grpSel = el('select', {}, el('option', { value: '' }, t('admin.noGroupOption')), ...groups.map((g) => el('option', { value: g.id }, g.name)));
+    async function runRR(groupId, scopeName, ids) {
+      const res = generateRoundRobinFixtures(ids, {
+        groupId, court: (meta.courts || ['1'])[0], roundPrefix: scopeName,
+        existingFixtures: fixtures, startOrder: fixtures.length + 1
+      });
+      if (res.blockedReason === 'ALL_PAIRS_EXIST') { showSnackbar(`All matchups for ${scopeName} already exist!`); return; }
+      if (res.blockedReason) { showSnackbar(`Blocked: ${res.blockedReason}`); return; }
+      const updates = {};
+      res.fixtures.forEach((fx, i) => { updates[`pub/${currentTid}/fixtures/${randomId('fx')}${i}`] = fx; });
+      await dbUpdate(updates);
+      invalidateColdCache(`pub/${currentTid}`);
+      showSnackbar(`Generated ${res.fixtures.length} matches for ${scopeName}.`);
+      reloadCurrentTournament();
+    }
+
+    function openAddMatchModal(existing = null) {
+      if (!existing && fixtures.length >= FIXTURE_LIMITS.maxTotalFixturesPerTournament) {
+        showSnackbar(`Max ${FIXTURE_LIMITS.maxTotalFixturesPerTournament} matches per tournament.`);
+        return;
+      }
+      let aId = existing?.aId || '', bId = existing?.bId || '';
+      const selA = createSearchableTeamSelect({ teams, value: aId, label: t('scorer.selectTeamA'), onChange: (v) => { aId = v; } });
+      const selB = createSearchableTeamSelect({ teams, value: bId, label: t('scorer.selectTeamB'), onChange: (v) => { bId = v; } });
+      const roundIn = el('input', { type: 'text', value: existing?.round || 'League', placeholder: 'Pool A / Semi-Final / Final' });
+      const dateIn = el('input', { type: 'date', value: existing?.scheduledDate || '' });
+      const timeIn = el('input', { type: 'text', value: existing?.scheduledTime || '', placeholder: 'Optional (e.g. 5:00 PM)' });
+      const courts = Array.isArray(meta.courts) && meta.courts.length ? meta.courts.map(String) : ['1'];
+      const courtSel = el('select', {}, ...courts.map((c) => el('option', { value: c, selected: String(existing?.court || '1') === c }, `${t('pub.court')} ${c}`)));
+
       openModal({
-        title: t('admin.bulkAddTeams'),
+        title: existing ? t('app.edit') : t('org.addMatch'),
         body: el('div', { class: 'stack-sm' },
-          el('div', { class: 'field' }, el('label', {}, 'Group'), grpSel),
-          el('div', { class: 'field' }, el('label', {}, 'Team names'), area)
+          selA.node, selB.node,
+          el('div', { class: 'grid-2' },
+            el('div', { class: 'field' }, el('label', {}, 'Round / Stage'), roundIn),
+            el('div', { class: 'field' }, el('label', {}, t('pub.court')), courtSel)
+          ),
+          el('div', { class: 'grid-2' },
+            el('div', { class: 'field' }, el('label', {}, 'Date (Optional)'), dateIn),
+            el('div', { class: 'field' }, el('label', {}, 'Time (Optional)'), timeIn)
+          )
         ),
         actions: [
           { label: t('app.cancel'), variant: 'text', onClick: (d) => d.close() },
           {
-            label: 'Save Teams', variant: 'filled',
+            label: t('app.save'), variant: 'filled',
             onClick: async (d) => {
-              const names = area.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-              if (!names.length) return;
-              const updates = { ...nextEditUpdate() };
-              names.forEach((nm, i) => {
-                const id = `${randomId('tm')}${i}`;
-                updates[`pub/${currentTid}/teams/${id}`] = {
-                  name: nm.slice(0, 50),
-                  short: nm.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || `T${teams.length + i + 1}`,
-                  color: PALETTE[(teams.length + i) % PALETTE.length],
-                  logoUrl: '',
-                  groupId: grpSel.value,
-                  order: teams.length + i + 1
-                };
+              if (!aId || !bId || aId === bId) { showSnackbar('Choose two different teams.'); return; }
+              const id = existing?.id || randomId('fx');
+              await dbSet(`pub/${currentTid}/fixtures/${id}`, {
+                aId, bId, groupId: existing?.groupId || '',
+                label: existing?.label || `Match ${fixtures.length + 1}`,
+                round: roundIn.value.trim() || 'Match',
+                scheduledDate: dateIn.value.trim(),
+                scheduledTime: timeIn.value.trim(),
+                court: courtSel.value,
+                status: existing?.status || 'scheduled',
+                resultId: existing?.resultId || '',
+                order: existing?.order || (fixtures.length + 1)
               });
-              await dbUpdate(updates);
               invalidateColdCache(`pub/${currentTid}`);
-              showSnackbar(`Added ${names.length} teams.`);
+              showSnackbar(t('app.saved'));
               d.close();
               reloadCurrentTournament();
             }
@@ -273,57 +353,65 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
       });
     }
 
-    async function autoGenerateRR(groupId, scopeName, ids) {
-      const res = generateRoundRobinFixtures(ids, {
-        groupId, court: (meta.courts || ['1'])[0], roundPrefix: scopeName,
-        existingFixtures: fixtures, startOrder: fixtures.length + 1
-      });
-      if (res.blockedReason === 'ALL_PAIRS_EXIST') { showSnackbar('All matchups already exist!'); return; }
-      if (res.blockedReason) { showSnackbar(`Blocked: ${res.blockedReason}`); return; }
-      const updates = { ...nextEditUpdate() };
-      res.fixtures.forEach((fx, i) => { updates[`pub/${currentTid}/fixtures/${randomId('fx')}${i}`] = fx; });
-      await dbUpdate(updates);
-      invalidateColdCache(`pub/${currentTid}`);
-      showSnackbar(`Generated ${res.fixtures.length} fixtures (blank date & time).`);
-      reloadCurrentTournament();
-    }
-
-    host.appendChild(el('div', { class: 'row-between' },
-      el('h2', {}, `${t('nav.teams')} (${teams.length}) & ${t('nav.fixtures')} (${fixtures.length}/${FIXTURE_LIMITS.maxTotalFixturesPerTournament})`),
-      el('div', { class: 'btn-row' },
-        el('button', { type: 'button', class: 'btn filled sm', disabled: locked, onClick: openBulkTeams }, t('admin.bulkAddTeams')),
-        el('button', {
-          type: 'button', class: 'btn tonal sm', disabled: locked || teams.length < 2,
-          onClick: () => autoGenerateRR('', 'League', teams.map((x) => x.id))
-        }, t('admin.generateRR'))
-      )
-    ));
-
-    if (teams.length) {
-      host.appendChild(el('div', { class: 'row' }, ...teams.map((tm) => {
-        const bg = tm.color || '#1B6B52';
-        return el('span', { class: 'team-chip-accent', style: { background: bg, color: getContrastColor(bg) } }, tm.name);
-      })));
-    }
-    if (fixtures.length) {
-      host.appendChild(el('div', { class: 'stack-sm' }, ...fixtures.map((f) => el('div', { class: 'card row-between' },
-        el('div', {}, el('strong', {}, `${teamName(f.aId)} vs ${teamName(f.bId)}`), el('div', { class: 'label muted' }, `${f.round || ''} · ${f.status}`)),
-        !locked ? el('button', {
-          type: 'button', class: 'btn danger-tonal sm',
-          onClick: async () => {
-            const ok = await confirmDialog({ title: 'Delete fixture?', message: `${teamName(f.aId)} vs ${teamName(f.bId)}` });
-            if (!ok) return;
-            await dbUpdate({ ...nextEditUpdate(), [`pub/${currentTid}/fixtures/${f.id}`]: null });
-            reloadCurrentTournament();
-          }
-        }, t('app.delete')) : null
-      ))));
+    // One-click Round-Robin generators per pool (or single open league)
+    const genRow = el('div', { class: 'btn-row' });
+    if (groups.length) {
+      for (const g of groups) {
+        const ids = teams.filter((tm) => tm.groupId === g.id).map((tm) => tm.id);
+        const prev = generateRoundRobinFixtures(ids, { groupId: g.id, existingFixtures: fixtures });
+        genRow.appendChild(el('button', {
+          type: 'button', class: 'btn tonal sm',
+          disabled: ids.length < 2 || prev.blockedReason === 'ALL_PAIRS_EXIST',
+          onClick: () => runRR(g.id, g.name, ids)
+        }, prev.blockedReason === 'ALL_PAIRS_EXIST' ? `${g.name}: Ready` : `${g.name} RR (+${prev.fixtures.length})`));
+      }
     } else {
-      host.appendChild(emptyState({ title: 'No fixtures yet', subtitle: 'Add teams and tap Generate Round-Robin.' }));
+      const ids = teams.map((tm) => tm.id);
+      const prev = generateRoundRobinFixtures(ids, { groupId: '', existingFixtures: fixtures });
+      genRow.appendChild(el('button', {
+        type: 'button', class: 'btn tonal sm',
+        disabled: ids.length < 2 || prev.blockedReason === 'ALL_PAIRS_EXIST',
+        onClick: () => runRR('', 'League', ids)
+      }, prev.blockedReason === 'ALL_PAIRS_EXIST' ? 'All Matchups Ready' : `${t('admin.generateRR')} (+${prev.fixtures.length})`));
     }
+    genRow.appendChild(el('button', { type: 'button', class: 'btn filled sm', disabled: teams.length < 2, onClick: () => openAddMatchModal(null) }, t('org.addMatch')));
+
+    host.append(
+      el('div', { class: 'row-between' }, el('h2', {}, `${t('nav.schedule')} (${fixtures.length}/${FIXTURE_LIMITS.maxTotalFixturesPerTournament})`), genRow)
+    );
+
+    if (!fixtures.length) {
+      host.appendChild(emptyState({ title: t('pub.noFixtures'), subtitle: teams.length < 2 ? 'Add at least 2 teams in the Teams tab first.' : 'Tap Generate Round-Robin or + Add Match above.' }));
+      return;
+    }
+
+    host.appendChild(el('div', { class: 'stack-sm' }, ...fixtures.map((f) => {
+      const sched = [f.scheduledDate, f.scheduledTime].filter(Boolean).join(' · ') || t('pub.timeTbd');
+      const matchUrl = `${window.location.origin}${window.location.pathname}#/t/${encodeURIComponent(meta.slug || currentTid)}/match/${encodeURIComponent(f.id)}`;
+      return el('div', { class: 'card row-between' },
+        el('div', {},
+          el('strong', {}, `${teamName(f.aId)} vs ${teamName(f.bId)}`),
+          el('div', { class: 'label muted' }, `${f.round || ''} · ${t('pub.court')} ${f.court || '1'} · ${sched} · ${f.status.toUpperCase()}`)
+        ),
+        el('div', { class: 'row' },
+          el('button', { type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'), onClick: async () => { await navigator.clipboard.writeText(matchUrl); showSnackbar(t('app.copied')); } }, m3Icon('link')),
+          el('button', { type: 'button', class: 'btn tonal sm', onClick: () => openAddMatchModal(f) }, t('app.edit')),
+          el('button', {
+            type: 'button', class: 'btn danger-tonal sm',
+            onClick: async () => {
+              const ok = await confirmDialog({ title: 'Delete match?', message: `${teamName(f.aId)} vs ${teamName(f.bId)}` });
+              if (!ok) return;
+              await dbRemove(`pub/${currentTid}/fixtures/${f.id}`);
+              invalidateColdCache(`pub/${currentTid}`);
+              reloadCurrentTournament();
+            }
+          }, t('app.delete'))
+        )
+      );
+    })));
   }
 
-  // ==================== 3. Scorer Applications Tab (Organiser Approves Scorers for Own Tournament) ====================
+  // ==================== 4. Scorers Approval Tab ====================
   function renderScorersTab(host) {
     if (!isOwnerOrAdmin()) {
       host.appendChild(el('div', { class: 'card tonal' }, 'Only the tournament organiser or Admin can approve scorers.'));
@@ -347,7 +435,6 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
 
     async function rejectScorer(req) {
       await dbUpdate({ [`scorerRequests/${currentTid}/${req.uid}/status`]: 'rejected' });
-      showSnackbar(`Request from ${req.displayName} rejected.`);
       reloadCurrentTournament();
     }
 
@@ -360,7 +447,6 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
         [`userMemberships/${uid}/${currentTid}`]: nextMemb,
         [`scorerRequests/${currentTid}/${uid}/status`]: 'rejected'
       });
-      showSnackbar('Scorer access removed.');
       reloadCurrentTournament();
     }
 
@@ -375,10 +461,10 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
         )
       ))));
     } else {
-      host.appendChild(el('p', { class: 'muted' }, 'No pending scorer applications. Anyone can apply from your tournament page.'));
+      host.appendChild(el('p', { class: 'muted' }, 'No pending scorer applications yet.'));
     }
 
-    host.appendChild(el('h2', { style: { marginTop: '12px' } }, `${t('org.approvedScorersTitle')} (${approvedIds.length})`));
+    host.appendChild(el('h2', { style: { marginTop: '10px' } }, `${t('org.approvedScorersTitle')} (${approvedIds.length})`));
     host.appendChild(el('div', { class: 'stack-sm' }, ...approvedIds.map((m) => {
       const reqInfo = scorerRequests.find((r) => r.uid === m.uid);
       const label = m.owner ? `${meta.ownerName || 'Organiser'} (Owner)` : (reqInfo?.displayName || m.uid.slice(0, 10));
@@ -389,143 +475,126 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     })));
   }
 
-  // ==================== 4. Promo Sub-tabs (Strictly Organiser / Admin only) ====================
+  // ==================== 5. Promo Tab (Message, Ticker, Prizes, Break Banners — strictly Organiser/Admin) ====================
   async function savePromoSub(sub, data) {
-    try {
-      await dbSet(`pub/${currentTid}/promo/${sub}`, data);
-      invalidateColdCache(`pub/${currentTid}`);
-      showSnackbar(t('app.saved'));
-    } catch (err) {
-      showSnackbar(err?.message || 'Could not save.');
+    try { await dbSet(`pub/${currentTid}/promo/${sub}`, data); invalidateColdCache(`pub/${currentTid}`); showSnackbar(t('app.saved')); }
+    catch (err) { showSnackbar(err?.message || 'Could not save.'); }
+  }
+
+  function renderPromoTab(host) {
+    const subStrip = el('div', { class: 'tab-strip' },
+      ...[
+        ['message', t('nav.message')],
+        ['ticker', t('nav.ticker')],
+        ['prizes', t('nav.prizes')],
+        ['banners', t('nav.banners')]
+      ].map(([id, lbl]) => el('button', {
+        type: 'button', 'aria-selected': String(promoSub === id),
+        onClick: () => { promoSub = id; renderWorkspace(); }
+      }, lbl))
+    );
+    const subBody = el('div', { class: 'stack' });
+    host.append(subStrip, subBody);
+
+    if (promoSub === 'message') {
+      const m = promo.message;
+      const titleIn = el('input', { type: 'text', maxLength: 120, value: m.title, onInput: () => { m.title = titleIn.value; renderPrev(); } });
+      const bodyIn = el('textarea', { maxLength: 800, value: m.body, onInput: () => { m.body = bodyIn.value; renderPrev(); } });
+      const btnLblIn = el('input', { type: 'text', maxLength: 40, value: m.btnLabel, onInput: () => { m.btnLabel = btnLblIn.value; renderPrev(); } });
+      const btnUrlIn = el('input', { type: 'url', placeholder: 'https://...', value: m.btnUrl, onInput: () => { m.btnUrl = btnUrlIn.value; renderPrev(); } });
+      const prev = el('div');
+      const renderPrev = () => {
+        clearNode(prev);
+        const href = safeUrl(m.btnUrl);
+        prev.appendChild(el('div', { class: 'card tonal stack-sm' },
+          el('span', { class: 'badge upcoming' }, t('org.livePreview')),
+          el('h3', {}, m.title || 'Announcement'),
+          el('p', {}, m.body || 'Your announcement message appears here.'),
+          href ? el('span', { class: 'btn filled sm', style: { width: 'fit-content' } }, m.btnLabel || 'Open') : null
+        ));
+      };
+      renderPrev();
+      subBody.appendChild(el('div', { class: 'grid-2' },
+        el('div', { class: 'card stack-sm' },
+          el('div', { class: 'field' }, el('label', {}, t('org.msgTitle')), titleIn),
+          el('div', { class: 'field' }, el('label', {}, t('org.msgBody')), bodyIn),
+          el('div', { class: 'field' }, el('label', {}, t('org.msgBtnLabel')), btnLblIn),
+          el('div', { class: 'field' }, el('label', {}, t('org.msgBtnUrl')), btnUrlIn),
+          el('button', { type: 'button', class: 'btn filled', onClick: () => { if (!isValidHttpsUrl(m.btnUrl)) { showSnackbar('Use https://'); return; } savePromoSub('message', { title: m.title.trim(), body: m.body.trim(), btnLabel: m.btnLabel.trim(), btnUrl: m.btnUrl.trim() }); } }, t('app.save'))
+        ),
+        prev
+      ));
+    } else if (promoSub === 'ticker') {
+      const listWrap = el('div', { class: 'stack-sm' });
+      const redraw = () => {
+        clearNode(listWrap);
+        promo.ticker.forEach((item, idx) => {
+          const textIn = el('input', { type: 'text', maxLength: 240, value: item.text || '', onInput: () => { item.text = textIn.value; } });
+          const enSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: Boolean(item.enabled), onChange: () => { item.enabled = enSw.checked; } });
+          listWrap.appendChild(el('div', { class: 'card stack-sm' },
+            el('div', { class: 'row-between' }, el('strong', {}, `#${idx + 1}`), el('div', { class: 'row' }, enSw, el('button', { type: 'button', class: 'icon-btn', onClick: () => { promo.ticker.splice(idx, 1); redraw(); } }, '✕'))),
+            textIn
+          ));
+        });
+      };
+      redraw();
+      subBody.append(listWrap, el('div', { class: 'btn-row' },
+        el('button', { type: 'button', class: 'btn tonal', onClick: () => { promo.ticker.push({ text: '', enabled: true }); redraw(); } }, t('org.addTicker')),
+        el('button', { type: 'button', class: 'btn filled', onClick: () => savePromoSub('ticker', promo.ticker) }, t('app.save'))
+      ));
+    } else if (promoSub === 'prizes') {
+      const listWrap = el('div', { class: 'stack' });
+      const redraw = () => {
+        clearNode(listWrap);
+        promo.prizes.forEach((pz, idx) => {
+          const rIn = el('input', { type: 'text', maxLength: 60, value: pz.rank || '', onInput: () => { pz.rank = rIn.value; } });
+          const pIn = el('input', { type: 'text', maxLength: 120, value: pz.prize || '', onInput: () => { pz.prize = pIn.value; } });
+          const sIn = el('input', { type: 'text', maxLength: 80, value: pz.sponsor || '', onInput: () => { pz.sponsor = sIn.value; } });
+          const imgPicker = createImagePicker({ tid: currentTid, value: pz.imageUrl || '', policyKey: 'standard', label: 'Prize Photo (<500KB 24h Upload or URL)', onChange: (val) => { pz.imageUrl = val; } });
+          listWrap.appendChild(el('div', { class: 'card grid-2' },
+            el('div', { class: 'stack-sm' },
+              el('div', { class: 'row-between' }, el('strong', {}, `Prize #${idx + 1}`), el('button', { type: 'button', class: 'icon-btn', onClick: () => { promo.prizes.splice(idx, 1); redraw(); } }, '✕')),
+              el('div', { class: 'field' }, el('label', {}, 'Rank / Category'), rIn),
+              el('div', { class: 'field' }, el('label', {}, 'Prize'), pIn),
+              el('div', { class: 'field' }, el('label', {}, 'Sponsor'), sIn)
+            ),
+            imgPicker.node
+          ));
+        });
+      };
+      redraw();
+      subBody.append(listWrap, el('div', { class: 'btn-row' },
+        el('button', { type: 'button', class: 'btn tonal', onClick: () => { promo.prizes.push({ rank: '', prize: '', sponsor: '', imageUrl: '' }); redraw(); } }, t('org.addPrize')),
+        el('button', { type: 'button', class: 'btn filled', onClick: () => { if (promo.prizes.some((p) => !isValidImageRef(p.imageUrl))) { showSnackbar('Use https://'); return; } savePromoSub('prizes', promo.prizes); } }, t('app.save'))
+      ));
+    } else {
+      const listWrap = el('div', { class: 'stack' });
+      const redraw = () => {
+        clearNode(listWrap);
+        promo.banners.forEach((b, idx) => {
+          const hIn = el('input', { type: 'text', maxLength: 100, value: b.headline || '', onInput: () => { b.headline = hIn.value; } });
+          const tIn = el('textarea', { maxLength: 300, value: b.text || '', onInput: () => { b.text = tIn.value; } });
+          const enSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: b.enabled !== false, onChange: () => { b.enabled = enSw.checked; } });
+          const imgPicker = createImagePicker({ tid: currentTid, value: b.imageUrl || '', policyKey: 'standard', label: 'Break Banner (16:9, <500KB 24h Upload or URL)', onChange: (val) => { b.imageUrl = val; } });
+          listWrap.appendChild(el('div', { class: 'card grid-2' },
+            el('div', { class: 'stack-sm' },
+              el('div', { class: 'row-between' }, el('strong', {}, `Banner #${idx + 1}`), el('div', { class: 'row' }, enSw, el('button', { type: 'button', class: 'icon-btn', onClick: () => { promo.banners.splice(idx, 1); redraw(); } }, '✕'))),
+              el('div', { class: 'field' }, el('label', {}, 'Headline'), hIn),
+              el('div', { class: 'field' }, el('label', {}, 'Text'), tIn)
+            ),
+            imgPicker.node
+          ));
+        });
+      };
+      redraw();
+      subBody.append(el('p', { class: 'muted' }, t('org.bannerGuide')), listWrap, el('div', { class: 'btn-row' },
+        el('button', { type: 'button', class: 'btn tonal', onClick: () => { promo.banners.push({ headline: '', text: '', imageUrl: '', enabled: true }); redraw(); } }, t('org.addBanner')),
+        el('button', { type: 'button', class: 'btn filled', onClick: () => { if (promo.banners.some((b) => !isValidImageRef(b.imageUrl))) { showSnackbar('Use https://'); return; } savePromoSub('banners', promo.banners); } }, t('app.save'))
+      ));
     }
   }
 
-  function renderMessageTab(host) {
-    const m = promo.message;
-    const titleIn = el('input', { type: 'text', maxLength: 120, value: m.title, onInput: () => { m.title = titleIn.value; renderPreview(); } });
-    const bodyIn = el('textarea', { maxLength: 800, value: m.body, onInput: () => { m.body = bodyIn.value; renderPreview(); } });
-    const btnLblIn = el('input', { type: 'text', maxLength: 40, value: m.btnLabel, onInput: () => { m.btnLabel = btnLblIn.value; renderPreview(); } });
-    const btnUrlIn = el('input', { type: 'url', placeholder: 'https://...', value: m.btnUrl, onInput: () => { m.btnUrl = btnUrlIn.value; renderPreview(); } });
-    const preview = el('div');
-
-    const renderPreview = () => {
-      clearNode(preview);
-      const href = safeUrl(m.btnUrl);
-      preview.appendChild(el('div', { class: 'card tonal stack-sm' },
-        el('span', { class: 'badge upcoming' }, t('org.livePreview')),
-        el('h3', {}, m.title || 'Announcement Headline'),
-        el('p', {}, m.body || 'Your tournament message appears here.'),
-        href ? el('span', { class: 'btn filled sm', style: { width: 'fit-content' } }, m.btnLabel || 'Open') : null
-      ));
-    };
-    renderPreview();
-
-    host.appendChild(el('div', { class: 'grid-2' },
-      el('div', { class: 'card stack-sm' },
-        el('div', { class: 'field' }, el('label', {}, t('org.msgTitle')), titleIn),
-        el('div', { class: 'field' }, el('label', {}, t('org.msgBody')), bodyIn),
-        el('div', { class: 'field' }, el('label', {}, t('org.msgBtnLabel')), btnLblIn),
-        el('div', { class: 'field' }, el('label', {}, t('org.msgBtnUrl')), btnUrlIn),
-        el('button', {
-          type: 'button', class: 'btn filled',
-          onClick: () => {
-            if (!isValidHttpsUrl(m.btnUrl)) { showSnackbar('Button link must start with https://'); return; }
-            savePromoSub('message', { title: m.title.trim(), body: m.body.trim(), btnLabel: m.btnLabel.trim(), btnUrl: m.btnUrl.trim() });
-          }
-        }, t('app.save'))
-      ),
-      preview
-    ));
-  }
-
-  function renderTickerTab(host) {
-    const listWrap = el('div', { class: 'stack-sm' });
-    const previewWrap = el('div');
-    const redraw = () => {
-      clearNode(listWrap); clearNode(previewWrap);
-      const activeTexts = promo.ticker.filter((x) => x.enabled && x.text).map((x) => x.text);
-      if (activeTexts.length) previewWrap.appendChild(el('div', { class: 'ticker-bar' }, el('div', { class: 'ticker-track' }, activeTexts.join('   •   '))));
-      promo.ticker.forEach((item, idx) => {
-        const textIn = el('input', { type: 'text', maxLength: 240, value: item.text || '', onInput: () => { item.text = textIn.value; } });
-        const enSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: Boolean(item.enabled), onChange: () => { item.enabled = enSw.checked; redraw(); } });
-        listWrap.appendChild(el('div', { class: 'card stack-sm' },
-          el('div', { class: 'row-between' }, el('strong', {}, `#${idx + 1}`), el('div', { class: 'row' },
-            enSw,
-            el('button', { type: 'button', class: 'icon-btn', disabled: idx === 0, onClick: () => { [promo.ticker[idx - 1], promo.ticker[idx]] = [promo.ticker[idx], promo.ticker[idx - 1]]; redraw(); } }, '↑'),
-            el('button', { type: 'button', class: 'icon-btn', disabled: idx === promo.ticker.length - 1, onClick: () => { [promo.ticker[idx + 1], promo.ticker[idx]] = [promo.ticker[idx], promo.ticker[idx + 1]]; redraw(); } }, '↓'),
-            el('button', { type: 'button', class: 'icon-btn', onClick: () => { promo.ticker.splice(idx, 1); redraw(); } }, '✕')
-          )),
-          textIn
-        ));
-      });
-    };
-    redraw();
-    host.append(previewWrap, listWrap, el('div', { class: 'btn-row' },
-      el('button', { type: 'button', class: 'btn tonal', onClick: () => { promo.ticker.push({ text: '', enabled: true }); redraw(); } }, t('org.addTicker')),
-      el('button', { type: 'button', class: 'btn filled', onClick: () => savePromoSub('ticker', promo.ticker) }, t('app.save'))
-    ));
-  }
-
-  function renderPrizesTab(host) {
-    const listWrap = el('div', { class: 'stack' });
-    const redraw = () => {
-      clearNode(listWrap);
-      promo.prizes.forEach((pz, idx) => {
-        const rIn = el('input', { type: 'text', maxLength: 60, value: pz.rank || '', onInput: () => { pz.rank = rIn.value; } });
-        const pIn = el('input', { type: 'text', maxLength: 120, value: pz.prize || '', onInput: () => { pz.prize = pIn.value; } });
-        const sIn = el('input', { type: 'text', maxLength: 80, value: pz.sponsor || '', onInput: () => { pz.sponsor = sIn.value; } });
-        const imgPicker = createImagePicker({ tid: currentTid, value: pz.imageUrl || '', policyKey: 'standard', label: 'Prize Photo (<500KB 24h Upload or URL)', onChange: (val) => { pz.imageUrl = val; } });
-        listWrap.appendChild(el('div', { class: 'card grid-2' },
-          el('div', { class: 'stack-sm' },
-            el('div', { class: 'row-between' }, el('strong', {}, `Prize #${idx + 1}`), el('button', { type: 'button', class: 'icon-btn', onClick: () => { promo.prizes.splice(idx, 1); redraw(); } }, '✕')),
-            el('div', { class: 'field' }, el('label', {}, 'Rank / Category'), rIn),
-            el('div', { class: 'field' }, el('label', {}, 'Prize'), pIn),
-            el('div', { class: 'field' }, el('label', {}, 'Sponsor'), sIn)
-          ),
-          imgPicker.node
-        ));
-      });
-    };
-    redraw();
-    host.append(listWrap, el('div', { class: 'btn-row' },
-      el('button', { type: 'button', class: 'btn tonal', onClick: () => { promo.prizes.push({ rank: '', prize: '', sponsor: '', imageUrl: '' }); redraw(); } }, t('org.addPrize')),
-      el('button', { type: 'button', class: 'btn filled', onClick: () => {
-        if (promo.prizes.some((p) => !isValidImageRef(p.imageUrl))) { showSnackbar('Image URLs must use https://'); return; }
-        savePromoSub('prizes', promo.prizes);
-      } }, t('app.save'))
-    ));
-  }
-
-  function renderBannersTab(host) {
-    const listWrap = el('div', { class: 'stack' });
-    const redraw = () => {
-      clearNode(listWrap);
-      promo.banners.forEach((b, idx) => {
-        const hIn = el('input', { type: 'text', maxLength: 100, value: b.headline || '', onInput: () => { b.headline = hIn.value; } });
-        const tIn = el('textarea', { maxLength: 300, value: b.text || '', onInput: () => { b.text = tIn.value; } });
-        const enSw = el('input', { type: 'checkbox', class: 'm3-switch', checked: b.enabled !== false, onChange: () => { b.enabled = enSw.checked; } });
-        const imgPicker = createImagePicker({ tid: currentTid, value: b.imageUrl || '', policyKey: 'standard', label: 'Break Banner (16:9, <500KB 24h Upload or URL)', onChange: (val) => { b.imageUrl = val; } });
-        listWrap.appendChild(el('div', { class: 'card grid-2' },
-          el('div', { class: 'stack-sm' },
-            el('div', { class: 'row-between' }, el('strong', {}, `Banner #${idx + 1}`), el('div', { class: 'row' }, enSw, el('button', { type: 'button', class: 'icon-btn', onClick: () => { promo.banners.splice(idx, 1); redraw(); } }, '✕'))),
-            el('div', { class: 'field' }, el('label', {}, 'Headline'), hIn),
-            el('div', { class: 'field' }, el('label', {}, 'Text'), tIn)
-          ),
-          imgPicker.node
-        ));
-      });
-    };
-    redraw();
-    host.append(el('p', { class: 'muted' }, t('org.bannerGuide')), listWrap, el('div', { class: 'btn-row' },
-      el('button', { type: 'button', class: 'btn tonal', onClick: () => { promo.banners.push({ headline: '', text: '', imageUrl: '', enabled: true }); redraw(); } }, t('org.addBanner')),
-      el('button', { type: 'button', class: 'btn filled', onClick: () => {
-        if (promo.banners.some((b) => !isValidImageRef(b.imageUrl))) { showSnackbar('Image URLs must use https://'); return; }
-        savePromoSub('banners', promo.banners);
-      } }, t('app.save'))
-    ));
-  }
-
-  // ==================== 5. Share Tab (Unique URL + Blogger URL + WhatsApp Admin if Pending) ====================
+  // ==================== 6. Share Tab ====================
   async function renderShareTab(host) {
     const base = `${window.location.origin}${window.location.pathname}`;
     const uniqueUrl = `${base}#/t/${encodeURIComponent(meta.slug || currentTid)}`;
@@ -535,18 +604,15 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
 
     const cards = [
       el('div', { class: 'card elevated stack' },
-        el('h2', {}, 'Your Unique Tournament Page URL'),
-        el('p', { style: { wordBreak: 'break-all' } }, el('strong', {}, uniqueUrl)),
-        el('div', { class: 'qr-box', style: { alignSelf: 'center' } }, createQrSvg(uniqueUrl, 190)),
+        el('h2', {}, 'Tournament Page Link'),
+        el('p', { style: { wordBreak: 'break-all', fontSize: '0.92rem' } }, el('strong', {}, uniqueUrl)),
+        el('div', { class: 'qr-box', style: { alignSelf: 'center' } }, createQrSvg(uniqueUrl, 180)),
         el('div', { class: 'btn-row' },
           el('button', { type: 'button', class: 'btn filled', onClick: async () => { await navigator.clipboard.writeText(uniqueUrl); showSnackbar(t('app.copied')); } }, t('app.copy')),
-          el('button', {
-            type: 'button', class: 'btn tonal',
-            onClick: async () => {
-              if (navigator.share) { try { await navigator.share({ title: meta.name, url: uniqueUrl }); return; } catch { /* cancel */ } }
-              await navigator.clipboard.writeText(uniqueUrl); showSnackbar(t('app.copied'));
-            }
-          }, t('app.share'))
+          el('button', { type: 'button', class: 'btn tonal', onClick: async () => {
+            if (navigator.share) { try { await navigator.share({ title: meta.name, url: uniqueUrl }); return; } catch { /* cancel */ } }
+            await navigator.clipboard.writeText(uniqueUrl); showSnackbar(t('app.copied'));
+          } }, t('app.share'))
         )
       )
     ];
@@ -570,7 +636,6 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
         el('a', { class: 'btn whatsapp', href: waHref, target: '_blank', rel: 'noopener noreferrer' }, '💬 ', t('create.waAdminBtn'))
       ));
     }
-
     host.appendChild(el('div', { class: 'grid-2' }, ...cards));
   }
 
@@ -584,41 +649,35 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     const pendingScorerCount = scorerRequests.filter((r) => r.status === 'pending').length;
     const tabs = [
       { id: 'details', label: t('org.tabDetails') },
-      { id: 'teams', label: t('org.tabTeams') },
+      { id: 'teams', label: `${t('org.tabTeams')} (${teams.length})` },
+      { id: 'schedule', label: `${t('org.tabSchedule')} (${fixtures.length})` },
       { id: 'scorers', label: `${t('org.tabScorers')}${pendingScorerCount ? ` (${pendingScorerCount})` : ''}` },
-      { id: 'message', label: t('nav.message') },
-      { id: 'ticker', label: t('nav.ticker') },
-      { id: 'prizes', label: t('nav.prizes') },
-      { id: 'banners', label: t('nav.banners') },
+      { id: 'promo', label: t('org.tabPromo') },
       { id: 'share', label: t('nav.shareLink') }
     ];
 
-    const seg = el('div', { class: 'segmented' }, ...tabs.map((tb) => el('button', {
-      type: 'button',
-      'aria-selected': String(tb.id === currentTab),
+    // Single-row clean horizontal scrollable .tab-strip (ZERO wrapped pill ovals!)
+    const strip = el('div', { class: 'tab-strip', role: 'tablist' }, ...tabs.map((tb) => el('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(tb.id === currentTab),
       onClick: () => { currentTab = tb.id; renderWorkspace(); }
     }, tb.label)));
 
     const body = el('div', { class: 'stack' });
     root.append(
       el('div', { class: 'row-between' },
-        el('div', {}, el('h1', {}, t('org.title'))),
-        el('div', { class: 'row' },
-          el('div', { style: { minWidth: '220px' } }, tSelect),
-          el('a', { class: 'btn filled sm', href: '#/create' }, m3Icon('plus'), t('home.createTournament'))
-        )
+        el('h1', {}, t('org.title')),
+        el('a', { class: 'btn tonal sm', href: '#/create' }, m3Icon('plus'), t('home.createTournament'))
       ),
-      seg,
+      el('div', { style: { maxWidth: '420px' } }, tSelect),
+      strip,
       body
     );
 
     if (currentTab === 'details') renderDetailsTab(body);
     else if (currentTab === 'teams') renderTeamsTab(body);
+    else if (currentTab === 'schedule') renderScheduleTab(body);
     else if (currentTab === 'scorers') renderScorersTab(body);
-    else if (currentTab === 'message') renderMessageTab(body);
-    else if (currentTab === 'ticker') renderTickerTab(body);
-    else if (currentTab === 'prizes') renderPrizesTab(body);
-    else if (currentTab === 'banners') renderBannersTab(body);
+    else if (currentTab === 'promo') renderPromoTab(body);
     else renderShareTab(body);
   }
 
@@ -630,7 +689,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     if (!tids.length) {
       root.appendChild(emptyState({
         title: t('org.title'),
-        subtitle: 'Create your first free volleyball tournament to manage teams, scorers, and live announcements.',
+        subtitle: 'Create a tournament to manage teams, pools, schedule, scorers, and announcements.',
         actionLabel: t('home.createTournament'),
         onAction: () => navigate('#/create')
       }));
@@ -639,11 +698,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     const metas = await Promise.all(tids.map(async (id) => ({ id, meta: await dbGet(`pub/${id}/meta`) })));
     validTournaments = metas.filter((x) => x.meta);
     if (!validTournaments.length) {
-      root.appendChild(emptyState({
-        title: t('org.noAssigned'),
-        actionLabel: t('home.createTournament'),
-        onAction: () => navigate('#/create')
-      }));
+      root.appendChild(emptyState({ title: t('org.noAssigned'), actionLabel: t('home.createTournament'), onAction: () => navigate('#/create') }));
       return;
     }
     currentTid = validTournaments.some((x) => x.id === activeTid) ? activeTid : validTournaments[0].id;

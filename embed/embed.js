@@ -75,8 +75,9 @@ const SHADOW_CSS = `
   th, td { padding: 10px 10px; border-bottom: 1px solid #e1e8e4; text-align: left; white-space: nowrap; }
   th { background: #f2f7f4; font-size: 0.85rem; color: #46524c; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-radius: 20px; background: #eef5f1; }
-  .contact-card { background: #fff; border: 2px solid var(--p); border-radius: 18px; padding: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.14); width: min(300px, 100%); }
+  .footer { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-radius: 20px; background: #eef5f1; }
+  .contact-wrap { position: relative; display: inline-flex; align-items: center; }
+  .contact-card { position: absolute; bottom: calc(100% + 12px); right: 0; z-index: 40; background: #fff; border: 2px solid var(--p); border-radius: 18px; padding: 14px; box-shadow: 0 12px 28px rgba(0,0,0,0.18); width: min(310px, calc(100vw - 32px)); }
   .contact-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 `;
 
@@ -318,7 +319,7 @@ async function mountEmbed(hostEl) {
       ? siteSettings.contactButtons.slice(0, 4)
       : [{ label: 'Contact', url: 'https://github.com' }];
 
-    const anchor = h('div');
+    const anchor = h('div', { class: 'contact-wrap' });
     if (!contactOpen) {
       anchor.appendChild(h('button', {
         type: 'button', class: 'btn tonal',
