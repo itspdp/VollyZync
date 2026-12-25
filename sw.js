@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vollyzync-shell-v2.3.0';
+const CACHE_NAME = 'vollyzync-shell-v2.3.1';
 const SHELL_ASSETS = [
   './',
   './index.html',

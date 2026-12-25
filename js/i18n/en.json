@@ -219,7 +219,7 @@
   "admin.resetEdits": "Reset Edits (0/5)",
   "admin.autoApproveLabel": "Auto-Approve New Tournaments (ON = instant publish; OFF = pending admin approval)",
   "admin.adminWaLabel": "Admin WhatsApp Number (for Organiser approval messages, e.g. 919876543210)",
-  "app.switchToOtherLang": "हिंदी में देखें",
+  "app.switchToOtherLang": "हिंदी",
   "app.installTitle": "Install VollyZync App",
   "app.installDesc": "Add to your home screen for one-tap court-side launch and offline score safety.",
   "app.installNow": "Install App",

@@ -219,7 +219,7 @@
   "admin.resetEdits": "एडिट रीसेट करें (0/5)",
   "admin.autoApproveLabel": "ऑटो टूर्नामेंट अप्रूवल (ON = तुरंत पब्लिश; OFF = एडमिन अप्रूवल ज़रूरी)",
   "admin.adminWaLabel": "एडमिन WhatsApp नंबर (अप्रूवल मैसेज के लिए, जैसे 919876543210)",
-  "app.switchToOtherLang": "Switch to English",
+  "app.switchToOtherLang": "English",
   "app.installTitle": "VollyZync ऐप इंस्टॉल करें",
   "app.installDesc": "मैदान पर तेज़ स्कोरिंग और ऑफ़लाइन सुरक्षा के लिए होम स्क्रीन पर ऐप जोड़ें।",
   "app.installNow": "ऐप इंस्टॉल करें",

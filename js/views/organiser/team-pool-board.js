@@ -40,9 +40,7 @@ export function createTeamPoolBoard(host, {
   }
 
   function openPasteModal(targetGroupId, targetLabel) {
-    const area = el('textarea', { rows: 6, placeholder: 'Amla Strikers
-Betul Eagles
-Multai Thunder' });
+    const area = el('textarea', { rows: 6, placeholder: 'Amla Strikers\nBetul Eagles\nMultai Thunder' });
     openModal({
       title: `${t('board.pasteList')} — ${targetLabel}`,
       body: el('div', { class: 'field' }, el('label', {}, 'One team per line'), area),
