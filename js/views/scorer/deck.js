@@ -1,17 +1,25 @@
 /**
- * VollyZync v2 — Scorer Scoring Deck (Section 6.3)
+ * VollyZync v2.3 — Scorer Scoring Deck (Match-Day Hardened)
  *
- * CRITICAL LEASE GUARANTEE (eliminates v1 takeover bug):
- * - Lease lives at /private/{tid}/leases/{courtId} (members-only).
- * - ONLY the exact device holding { holder === auth.uid, deviceId === session.deviceId, expiresAt > now }
- *   may run heartbeat or write score data. Non-holders are strictly view-only.
- * - Takeover modal: Cancel does nothing; Take Over runs an RTDB transaction.
+ * Guarantees & Real-World Features:
+ * - Strict transaction-based Court Lease (/private/{tid}/leases/{courtId}); Cancel truly cancels.
+ * - Offline Reconnect Lease Recovery: if signal drops >30s, renews expired lease BEFORE flushing queued score.
+ * - Wake Lock auto-re-acquires on `visibilitychange` when returning from calls/WhatsApp.
+ * - 250ms rapid-tap debounce on `+1 POINT` pads to prevent sweaty/sunlit accidental double-taps.
+ * - Targeted 1s countdown patcher with clean auto-clear when timeout/pause hits 0s.
+ * - Discard / Clear Accidental Match (confirmation-guarded; resets fixture live -> scheduled).
+ * - One-Tap WhatsApp Live Score Share button + Laptop/Tablet Keyboard Shortcuts (A/←, B/→, Z, S, P).
+ * - Accidental Back / Tab Close guard while a match is live.
  */
-import { el, clearNode, randomId, formatTimeRemaining, getContrastColor, patchText } from '../../core/dom.js';
+import {
+  el, clearNode, randomId, formatTimeRemaining, getContrastColor,
+  patchText, buildScoreShareUrl
+} from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import {
   session, dbWatch, dbSet, dbUpdate, dbTransaction, dbGet,
-  watchConnection, queueOfflineWrite, flushOfflineQueue
+  watchConnection, queueOfflineWrite, flushOfflineQueue,
+  getOfflineQueueForPath, clearOfflineQueueForPath
 } from '../../core/firebase.js';
 import {
   deriveMatch, addPoint, confirmSetWin, undoConfirmedSet,
@@ -27,12 +35,14 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
   clearNode(container);
   let destroyed = false;
   let matchState = null;
+  let tourneyMeta = null;
   let lease = null;
   let wasHolder = false;
   let isConnected = navigator.onLine;
   let flipped = false;
   let soundOn = localStorage.getItem('vz_sound_v2') === '1';
   let wakeLock = null;
+  let lastPointTapAt = 0;
 
   const UNDO_KEY = `vz_undo_v2_${tid}_${court}`;
   const livePath = `pub/${tid}/live/${court}`;
@@ -40,6 +50,8 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
   let undoStack = [];
   try { undoStack = JSON.parse(localStorage.getItem(UNDO_KEY) || '[]'); } catch { undoStack = []; }
+
+  dbGet(`pub/${tid}/meta`).then((m) => { if (!destroyed) tourneyMeta = m; }).catch(() => {});
 
   function saveUndoStack() {
     try { localStorage.setItem(UNDO_KEY, JSON.stringify(undoStack.slice(-30))); } catch { /* ignore */ }
@@ -58,9 +70,38 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       && Number(lease.expiresAt || 0) > Date.now();
   }
 
-  if ('wakeLock' in navigator) {
-    navigator.wakeLock.request('screen').then((wl) => { wakeLock = wl; }).catch(() => {});
+  // Wake Lock with automatic re-acquire whenever scorer returns from WhatsApp / phone call!
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+    } catch { /* ignore */ }
   }
+  requestWakeLock();
+  const onVisibility = () => {
+    if (!destroyed && document.visibilityState === 'visible') requestWakeLock();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  // Accidental tab close / Back button guard while match is actively live
+  const onBeforeUnload = (e) => {
+    if (isLeaseHolder() && matchState && matchState.st !== 'idle') {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  };
+  window.addEventListener('beforeunload', onBeforeUnload);
+
+  window.__vzBeforeLeave = async () => {
+    if (!isLeaseHolder() || !matchState || matchState.st === 'idle') return true;
+    return confirmDialog({
+      title: t('scorer.leaveConfirmTitle'),
+      message: t('scorer.leaveConfirmBody'),
+      confirmLabel: t('scorer.leaveConfirmBtn'),
+      cancelLabel: t('app.cancel'),
+      danger: false
+    });
+  };
 
   async function writeLive(nextState) {
     if (!isLeaseHolder() && !session.isAdmin) return false;
@@ -68,6 +109,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
     render();
     try {
       await dbSet(livePath, nextState);
+      clearOfflineQueueForPath(livePath);
       return true;
     } catch {
       queueOfflineWrite(livePath, nextState);
@@ -94,19 +136,52 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
     }
   }, 10000);
 
+  // 1-second timer patcher — clears cleanly when timeout or pause hits 0s!
   const uiTick = setInterval(() => {
     if (destroyed || !matchState) return;
-    if (matchState.toTimer?.untilTs > Date.now()) {
-      patchText(container, `[data-bind="to-${matchState.toTimer.team}"]`, formatTimeRemaining(matchState.toTimer.untilTs));
+    const now = Date.now();
+    if (matchState.toTimer?.untilTs) {
+      const btn = container.querySelector(`[data-bind="to-${matchState.toTimer.team}"]`);
+      if (matchState.toTimer.untilTs > now) {
+        patchText(container, `[data-bind="to-${matchState.toTimer.team}"]`, formatTimeRemaining(matchState.toTimer.untilTs));
+      } else if (btn && /^\d+(:\d{2}|s)$/.test(btn.textContent.trim())) {
+        render();
+        return;
+      }
     }
-    if (matchState.pause?.untilTs > Date.now()) {
-      patchText(container, '[data-bind="pause-status"]', `${matchState.pause.reason || t('pub.paused')} (${formatTimeRemaining(matchState.pause.untilTs)})`);
+    if (matchState.pause?.untilTs) {
+      const pEl = container.querySelector('[data-bind="pause-status"]');
+      if (matchState.pause.untilTs > now) {
+        patchText(container, '[data-bind="pause-status"]', `${matchState.pause.reason || t('pub.paused')} (${formatTimeRemaining(matchState.pause.untilTs)})`);
+      } else if (pEl && pEl.textContent.includes('(')) {
+        render();
+      }
     }
   }, 1000);
 
-  const unsubConn = watchConnection((ok) => {
+  // Offline Reconnect + Lease Renewal BEFORE flushing queued scores (prevents PERMISSION_DENIED after >30s offline!)
+  const unsubConn = watchConnection(async (ok) => {
     isConnected = ok;
-    if (ok) flushOfflineQueue();
+    if (ok) {
+      const pendingLive = getOfflineQueueForPath(livePath);
+      if (pendingLive && session.user) {
+        try {
+          const curLease = await dbGet(leasePath);
+          const canReclaim = !curLease || Number(curLease.expiresAt || 0) <= Date.now() || curLease.deviceId === session.deviceId;
+          if (canReclaim) {
+            await acquireLeaseTransaction();
+            await dbSet(livePath, pendingLive.value);
+            clearOfflineQueueForPath(livePath);
+            showSnackbar('Offline scores synced!');
+          } else {
+            // Someone else took over while we were offline — discard stale offline write safely
+            clearOfflineQueueForPath(livePath);
+            showSnackbar(t('scorer.displaced', { name: curLease.holderName || 'Another scorer' }), { duration: 6000 });
+          }
+        } catch { /* will retry */ }
+      }
+      flushOfflineQueue();
+    }
     render();
   });
 
@@ -131,7 +206,13 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
   const unsubLive = dbWatch(livePath, (val) => {
     if (destroyed) return;
-    matchState = val;
+    // If we have an unsynced local offline score for this court while offline, keep showing our local state
+    const pendingLive = !isConnected ? getOfflineQueueForPath(livePath) : null;
+    if (pendingLive && pendingLive.value && Number(pendingLive.value.ts || 0) >= Number(val?.ts || 0)) {
+      matchState = pendingLive.value;
+    } else {
+      matchState = val;
+    }
     render();
   });
 
@@ -144,7 +225,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       cancelLabel: t('app.cancel'),
       danger: false
     });
-    if (!confirmed) return; // Cancel truly cancels!
+    if (!confirmed) return;
     try {
       await acquireLeaseTransaction();
       showSnackbar('You now control scoring on this court.');
@@ -155,6 +236,11 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
   function handleAddPoint(side) {
     if (!isLeaseHolder() || !matchState) return;
+    // 250ms debounce prevents accidental double-taps on sweaty/sunlit touchscreens
+    const now = Date.now();
+    if (now - lastPointTapAt < 250) return;
+    lastPointTapAt = now;
+
     haptic(22);
     if (soundOn) playBeep(side === 'A' ? 680 : 540, 0.07);
     pushUndo(matchState);
@@ -242,14 +328,8 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       actions: [
         { label: t('app.cancel'), variant: 'text', onClick: (d) => d.close() },
         {
-          label: t('app.save'),
-          variant: 'filled',
-          onClick: (d) => {
-            pushUndo(matchState);
-            writeLive(updateMatchRules(matchState, r));
-            showSnackbar(t('app.saved'));
-            d.close();
-          }
+          label: t('app.save'), variant: 'filled',
+          onClick: (d) => { pushUndo(matchState); writeLive(updateMatchRules(matchState, r)); showSnackbar(t('app.saved')); d.close(); }
         }
       ]
     });
@@ -258,9 +338,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
   function openMatchNoteSheet() {
     if (!isLeaseHolder() || !matchState) return;
     const noteIn = el('input', {
-      type: 'text',
-      maxLength: 140,
-      value: matchState.matchNote || '',
+      type: 'text', maxLength: 140, value: matchState.matchNote || '',
       placeholder: 'e.g. Next match in 5 mins · Rain break · Final set!'
     });
     const quickChips = el('div', { class: 'row' }, ...[
@@ -269,29 +347,17 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
     openSheet({
       title: t('scorer.matchNoteTitle'),
-      body: el('div', { class: 'stack-sm' },
-        el('p', { class: 'muted' }, t('scorer.matchNoteHint')),
-        quickChips,
-        el('div', { class: 'field' }, noteIn)
-      ),
+      body: el('div', { class: 'stack-sm' }, el('p', { class: 'muted' }, t('scorer.matchNoteHint')), quickChips, el('div', { class: 'field' }, noteIn)),
       actions: [
         { label: 'Clear Note', variant: 'text', onClick: (d) => { writeLive({ ...matchState, matchNote: '', ts: Date.now() }); showSnackbar('Match note cleared.'); d.close(); } },
-        {
-          label: t('app.save'), variant: 'filled',
-          onClick: (d) => {
-            writeLive({ ...matchState, matchNote: noteIn.value.trim().slice(0, 140), ts: Date.now() });
-            showSnackbar('Live scoreboard note updated!');
-            d.close();
-          }
-        }
+        { label: t('app.save'), variant: 'filled', onClick: (d) => { writeLive({ ...matchState, matchNote: noteIn.value.trim().slice(0, 140), ts: Date.now() }); showSnackbar('Live scoreboard note updated!'); d.close(); } }
       ]
     });
   }
 
   function openManualScoreSheet() {
     if (!isLeaseHolder() || !matchState) return;
-    let a = matchState.aPts;
-    let b = matchState.bPts;
+    let a = matchState.aPts, b = matchState.bPts;
     const stA = createNumberStepper({ label: matchState.aName, value: a, min: 0, max: 999, onChange: (v) => { a = v; } });
     const stB = createNumberStepper({ label: matchState.bName, value: b, min: 0, max: 999, onChange: (v) => { b = v; } });
 
@@ -300,17 +366,37 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       body: el('div', { class: 'stack' }, stA.node, stB.node),
       actions: [
         { label: t('app.cancel'), variant: 'text', onClick: (d) => d.close() },
-        {
-          label: t('app.save'),
-          variant: 'filled',
-          onClick: (d) => {
-            pushUndo(matchState);
-            writeLive(setManualScore(matchState, a, b));
-            d.close();
-          }
-        }
+        { label: t('app.save'), variant: 'filled', onClick: (d) => { pushUndo(matchState); writeLive(setManualScore(matchState, a, b)); d.close(); } }
       ]
     });
+  }
+
+  async function handleDiscardMatch() {
+    if (!isLeaseHolder() || !matchState) return;
+    const ok = await confirmDialog({
+      title: t('scorer.discardTitle'),
+      message: t('scorer.discardBody'),
+      confirmLabel: t('scorer.discardMatch'),
+      cancelLabel: t('app.cancel'),
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      const nextColdVer = Number(matchState.coldVer || 1) + 1;
+      const updates = {
+        [`pub/${tid}/live/${court}`]: { st: 'idle', coldVer: nextColdVer, ts: Date.now() },
+        [leasePath]: null
+      };
+      if (matchState.fixId) updates[`pub/${tid}/fixtures/${matchState.fixId}/status`] = 'scheduled';
+      await dbUpdate(updates);
+      localStorage.removeItem(UNDO_KEY);
+      clearOfflineQueueForPath(livePath);
+      window.__vzBeforeLeave = null;
+      showSnackbar('Match discarded and court cleared.');
+      navigate(`#/scorer/${encodeURIComponent(tid)}`);
+    } catch (err) {
+      showSnackbar(err?.message || 'Could not discard match.');
+    }
   }
 
   async function handleFinishMatch() {
@@ -329,14 +415,13 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       if (matchState.fixId) fixMeta = (await dbGet(`pub/${tid}/fixtures/${matchState.fixId}`)) || {};
       const resId = randomId('res');
       const resultRec = buildResultRecord(matchState, {
-        groupId: fixMeta.groupId || '',
-        round: fixMeta.round || '',
-        label: fixMeta.label || ''
+        groupId: fixMeta.groupId || '', round: fixMeta.round || '', label: fixMeta.label || ''
       });
       const nextColdVer = Number(matchState.coldVer || 1) + 1;
       const updates = {
         [`pub/${tid}/results/${resId}`]: resultRec,
-        [`pub/${tid}/live/${court}`]: { st: 'idle', coldVer: nextColdVer, ts: Date.now() }
+        [`pub/${tid}/live/${court}`]: { st: 'idle', coldVer: nextColdVer, ts: Date.now() },
+        [leasePath]: null
       };
       if (matchState.fixId) {
         updates[`pub/${tid}/fixtures/${matchState.fixId}/status`] = 'done';
@@ -344,12 +429,32 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       }
       await dbUpdate(updates);
       localStorage.removeItem(UNDO_KEY);
+      clearOfflineQueueForPath(livePath);
+      window.__vzBeforeLeave = null;
       showSnackbar('Match finished and saved to standings!');
       navigate(`#/scorer/${encodeURIComponent(tid)}`);
     } catch (err) {
       showSnackbar(err?.message || 'Failed to save result.');
     }
   }
+
+  // Laptop / Tablet Scorer Desk Keyboard Shortcuts (disabled inside inputs & open modals)
+  const onKeyDown = (e) => {
+    if (destroyed || !isLeaseHolder() || !matchState || matchState.st === 'idle') return;
+    const tag = (e.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.getElementById('app-dialog')?.open || document.getElementById('app-sheet')?.open) return;
+
+    const k = e.key.toLowerCase();
+    const leftSide = flipped ? 'B' : 'A';
+    const rightSide = flipped ? 'A' : 'B';
+    if (k === 'a' || e.key === 'ArrowLeft') { e.preventDefault(); handleAddPoint(leftSide); }
+    else if (k === 'b' || e.key === 'ArrowRight') { e.preventDefault(); handleAddPoint(rightSide); }
+    else if (k === 'z') { e.preventDefault(); handleUndo(); }
+    else if (k === 's') { e.preventDefault(); pushUndo(matchState); writeLive({ ...matchState, srv: matchState.srv === 'A' ? 'B' : 'A', ts: Date.now() }); }
+    else if (k === 'p') { e.preventDefault(); openPauseSheet(); }
+  };
+  document.addEventListener('keydown', onKeyDown);
 
   function render() {
     clearNode(container);
@@ -373,6 +478,18 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       ));
     }
 
+    const slug = tourneyMeta?.slug || '';
+    const matchKey = matchState.fixId || `court-${court}`;
+    const matchUrl = slug
+      ? `${window.location.origin}${window.location.pathname}#/t/${encodeURIComponent(slug)}/match/${encodeURIComponent(matchKey)}`
+      : '';
+    const waHref = buildScoreShareUrl({
+      tournamentName: tourneyMeta?.name || 'VollyZync',
+      aName: matchState.aName, bName: matchState.bName, aPts: matchState.aPts, bPts: matchState.bPts,
+      setsA: d.setsA, setsB: d.setsB, setNo: d.currentSet, hist: matchState.hist || [],
+      statusLabel: d.matchWinner ? 'FINAL' : 'LIVE', matchUrl
+    });
+
     shell.appendChild(el('div', { class: 'deck-topbar' },
       el('div', { class: 'row' },
         el('span', { class: `badge ${isConnected ? 'success' : 'error'}` }, isConnected ? 'Online' : 'Offline Queue'),
@@ -382,11 +499,10 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
         d.isDeuce ? el('span', { class: 'badge warning' }, t('pub.deuce')) : null
       ),
       el('div', { class: 'row' },
+        el('a', { class: 'btn whatsapp sm', href: waHref, target: '_blank', rel: 'noopener noreferrer', style: { minHeight: '38px', padding: '4px 12px' } }, '💬 ', t('app.shareWa')),
         el('button', { type: 'button', class: 'chip outlined', onClick: () => onToggleOutdoor?.() }, t('auth.themeOutdoor')),
         el('button', {
-          type: 'button',
-          class: 'chip outlined',
-          'aria-pressed': String(soundOn),
+          type: 'button', class: 'chip outlined', 'aria-pressed': String(soundOn),
           onClick: () => { soundOn = !soundOn; localStorage.setItem('vz_sound_v2', soundOn ? '1' : '0'); render(); }
         }, soundOn ? 'Sound ON' : 'Muted')
       )
@@ -396,8 +512,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       shell.appendChild(el('div', { class: 'status-banner info', style: { borderRadius: 'var(--radius-lg)' } },
         el('span', {}, `${t('pub.courtSwitch')} (${d.switchPoint} pts)`),
         el('button', {
-          type: 'button',
-          class: 'btn filled sm',
+          type: 'button', class: 'btn filled sm',
           onClick: () => { flipped = !flipped; writeLive({ ...matchState, courtSwitchAck: true, ts: Date.now() }); }
         }, 'Flip & Continue')
       ));
@@ -410,18 +525,8 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
         el('div', { class: 'celebrate-team' }, winnerName),
         el('div', { class: 'celebrate-score' }, `${d.setsA} – ${d.setsB}`),
         el('div', { class: 'btn-row', style: { justifyContent: 'center', marginTop: '8px' } },
-          el('button', {
-            type: 'button', class: 'btn xl',
-            style: { background: '#ffffff', color: '#0a2e1d' },
-            disabled: !holder,
-            onClick: handleFinishMatch
-          }, t('scorer.finishMatch')),
-          el('button', {
-            type: 'button', class: 'btn outlined lg',
-            style: { color: '#ffffff', borderColor: '#ffffff' },
-            disabled: !holder,
-            onClick: handleUndo
-          }, t('scorer.undoLastPoint'))
+          el('button', { type: 'button', class: 'btn xl', style: { background: '#ffffff', color: '#0a2e1d' }, disabled: !holder, onClick: handleFinishMatch }, t('scorer.finishMatch')),
+          el('button', { type: 'button', class: 'btn outlined lg', style: { color: '#ffffff', borderColor: '#ffffff' }, disabled: !holder, onClick: handleUndo }, t('scorer.undoLastPoint'))
         )
       ));
     } else if (d.setWinner) {
@@ -433,22 +538,10 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
         el('div', { class: 'celebrate-score' }, `${matchState.aPts} – ${matchState.bPts}`),
         el('div', { class: 'btn-row', style: { justifyContent: 'center', marginTop: '8px' } },
           el('button', {
-            type: 'button', class: 'btn xl',
-            style: { background: '#ffffff', color: '#0a2e1d' },
-            disabled: !holder,
-            onClick: () => {
-              haptic(35);
-              if (soundOn) playBeep(880, 0.14);
-              pushUndo(matchState);
-              writeLive(confirmSetWin(matchState));
-            }
+            type: 'button', class: 'btn xl', style: { background: '#ffffff', color: '#0a2e1d' }, disabled: !holder,
+            onClick: () => { haptic(35); if (soundOn) playBeep(880, 0.14); pushUndo(matchState); writeLive(confirmSetWin(matchState)); }
           }, isMatchClinch ? t('pub.matchWon') : t('scorer.startNextSet', { n: d.currentSet + 1 })),
-          el('button', {
-            type: 'button', class: 'btn outlined lg',
-            style: { color: '#ffffff', borderColor: '#ffffff' },
-            disabled: !holder,
-            onClick: handleUndo
-          }, t('scorer.undoLastPoint'))
+          el('button', { type: 'button', class: 'btn outlined lg', style: { color: '#ffffff', borderColor: '#ffffff' }, disabled: !holder, onClick: handleUndo }, t('scorer.undoLastPoint'))
         )
       ));
     }
@@ -479,8 +572,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
         ? formatTimeRemaining(matchState.toTimer.untilTs) : '';
 
       const tapZone = el('button', {
-        type: 'button',
-        class: 'score-tap-zone',
+        type: 'button', class: 'score-tap-zone',
         disabled: !holder || Boolean(d.setWinner) || Boolean(d.matchWinner),
         'aria-label': `Add point to ${name}, currently ${pts}`,
         onClick: () => handleAddPoint(side)
@@ -500,7 +592,7 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
           el('span', { class: 'team-chip-accent', style: { background: col, color: onCol } }, name),
           el('span', { class: 'badge completed' }, `${t('pub.sets')}: ${sets}`)
         ),
-        serving ? el('span', { class: 'serve-badge' }, t('pub.serving')) : el('span', { style: { minHeight: '30px' } }),
+        serving ? el('span', { class: 'serve-badge' }, t('pub.serving')) : el('span', { style: { minHeight: '28px' } }),
         tapZone,
         el('div', { class: 'row', style: { width: '100%', justifyContent: 'center' } }, toBtn)
       ));
@@ -509,15 +601,13 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
     shell.appendChild(el('div', { class: 'btn-row', style: { justifyContent: 'center' } },
       el('button', { type: 'button', class: 'btn tonal', disabled: !holder || (!undoStack.length && !(matchState.hist || []).length), onClick: handleUndo }, t('app.undo')),
-      el('button', {
-        type: 'button', class: 'btn outlined', disabled: !holder,
-        onClick: () => { pushUndo(matchState); writeLive({ ...matchState, srv: matchState.srv === 'A' ? 'B' : 'A', ts: Date.now() }); }
-      }, t('scorer.switchServe')),
+      el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: () => { pushUndo(matchState); writeLive({ ...matchState, srv: matchState.srv === 'A' ? 'B' : 'A', ts: Date.now() }); } }, t('scorer.switchServe')),
       el('button', { type: 'button', class: 'btn outlined', onClick: () => { flipped = !flipped; render(); } }, t('scorer.flipSides')),
       el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openPauseSheet }, t('scorer.pause')),
       el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openRulesSheet }, t('scorer.rules')),
       el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openMatchNoteSheet }, t('scorer.matchNoteBtn')),
-      el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openManualScoreSheet }, t('scorer.manualScore'))
+      el('button', { type: 'button', class: 'btn outlined', disabled: !holder, onClick: openManualScoreSheet }, t('scorer.manualScore')),
+      el('button', { type: 'button', class: 'btn danger-tonal', disabled: !holder, onClick: handleDiscardMatch }, t('scorer.discardMatch'))
     ));
 
     if (Array.isArray(matchState.hist) && matchState.hist.length) {
@@ -526,13 +616,18 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
       ));
     }
 
+    shell.appendChild(el('div', { class: 'label muted', style: { textAlign: 'center', fontSize: '0.8rem' } }, t('scorer.shortcutsHint')));
     container.appendChild(shell);
   }
 
   return () => {
     destroyed = true;
+    window.__vzBeforeLeave = null;
     clearInterval(heartbeatTimer);
     clearInterval(uiTick);
+    document.removeEventListener('visibilitychange', onVisibility);
+    document.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('beforeunload', onBeforeUnload);
     unsubConn();
     unsubLease();
     unsubLive();

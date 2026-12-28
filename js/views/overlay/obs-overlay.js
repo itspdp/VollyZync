@@ -10,7 +10,7 @@ import { el, clearNode, safeImg, formatTimeRemaining } from '../../core/dom.js';
 import { resolveImageRef } from '../../core/media.js';
 import { t } from '../../core/i18n.js';
 import { deriveMatch } from '../../engine/engine.js';
-import { fetchColdNode, subscribeLiveNode } from '../../core/transport.js';
+import { fetchColdNode, fetchRestNode, subscribeLiveNode } from '../../core/transport.js';
 
 export function mountObsOverlay(container, query = {}) {
   clearNode(container);
@@ -22,6 +22,8 @@ export function mountObsOverlay(container, query = {}) {
   let sponsors = [];
   let sponsorIdx = 0;
   let bannerIdx = 0;
+  let lastPromoTs = 0;
+  let promoSyncTimer = null;
 
   const slug = String(query.t || '').trim();
   const court = String(query.court || '1').trim();
@@ -208,8 +210,32 @@ export function mountObsOverlay(container, query = {}) {
     ]);
     if (destroyed) return;
     promo = p;
+    lastPromoTs = Number(p?.updatedAt || 0);
     const spSec = (l?.sections || []).find((s) => s.type === 'sponsors');
     sponsors = Array.isArray(spSec?.items) ? spSec.items : [];
+
+    // Lightweight 20s promo/updatedAt check so OBS picks up live ticker/banner/sponsor edits automatically!
+    promoSyncTimer = setInterval(async () => {
+      if (destroyed || !tid) return;
+      try {
+        const res = await fetchRestNode(`pub/${tid}/promo/updatedAt`);
+        const ts = Number(res.data || 0);
+        if (ts > lastPromoTs) {
+          lastPromoTs = ts;
+          const [np, nl] = await Promise.all([
+            fetchColdNode(`pub/${tid}/promo`, { force: true }).catch(() => promo),
+            fetchColdNode(`pub/${tid}/layout`, { force: true }).catch(() => null)
+          ]);
+          if (destroyed) return;
+          promo = np;
+          if (nl) {
+            const sp2 = (nl.sections || []).find((s) => s.type === 'sponsors');
+            sponsors = Array.isArray(sp2?.items) ? sp2.items : [];
+          }
+          render();
+        }
+      } catch { /* ignore */ }
+    }, 20000);
 
     // OBS Overlay gets ONE dedicated Realtime WebSocket connection on the hot live node only
     unsubLive = subscribeLiveNode(`pub/${tid}/live/${court}`, {
@@ -226,6 +252,7 @@ export function mountObsOverlay(container, query = {}) {
     destroyed = true;
     window.removeEventListener('resize', applyScale);
     clearInterval(rotateTimer);
+    clearInterval(promoSyncTimer);
     if (unsubLive) unsubLive();
   };
 }

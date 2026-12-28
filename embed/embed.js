@@ -142,6 +142,9 @@ async function mountEmbed(hostEl) {
   let bannerIdx = 0;
   let contactOpen = false;
   let lastColdVer = null;
+  let lastLiveSig = '';
+  let lastPromoTs = 0;
+  let pollCount = 0;
   let pollTimer = null;
 
   const restGet = async (path) => {
@@ -515,14 +518,38 @@ async function mountEmbed(hostEl) {
     try {
       const data = await restGet(`pub/${tid}/live`);
       liveMap = data || {};
+      let coldReloaded = false;
       const maxVer = Object.values(liveMap).reduce((m, c) => Math.max(m, Number(c?.coldVer || 0)), 0);
       if (lastColdVer !== null && maxVer > lastColdVer) {
         lastColdVer = maxVer;
         await loadCold();
+        coldReloaded = true;
       } else if (lastColdVer === null) {
         lastColdVer = maxVer;
+        lastPromoTs = Number(cold.promo?.updatedAt || 0);
       }
-      render();
+
+      // Every 5th poll (~25s live), check tiny promo/updatedAt for mid-match ticker or break banner changes
+      pollCount += 1;
+      if (pollCount % 5 === 0) {
+        try {
+          const pts = Number((await restGet(`pub/${tid}/promo/updatedAt`)) || 0);
+          if (pts > lastPromoTs) {
+            lastPromoTs = pts;
+            cold.promo = (await restGet(`pub/${tid}/promo`)) || {};
+            coldReloaded = true;
+          }
+        } catch { /* ignore */ }
+      }
+
+      const activeSt = liveMap?.[activeCourt];
+      const winActive = Boolean(activeSt?.winBannerAt && Date.now() - activeSt.winBannerAt < 7500);
+      const nextSig = `${JSON.stringify(liveMap)}|${winActive}|${bannerIdx}`;
+      if (coldReloaded || nextSig !== lastLiveSig) {
+        lastLiveSig = nextSig;
+        render();
+      }
+
       const hasLive = Object.values(liveMap).some((c) => c?.st === 'live' || c?.st === 'pendingSet');
       const hasPause = Object.values(liveMap).some((c) => c?.st === 'paused');
       const delay = hasLive ? 5000 : (hasPause ? 15000 : 60000);

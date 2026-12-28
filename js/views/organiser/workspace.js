@@ -36,6 +36,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
   let teams = [];
   let groups = [];
   let fixtures = [];
+  let usedTeamIds = new Set();
   let scorerRequests = [];
   let membersMap = {};
 
@@ -62,12 +63,13 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
   }
 
   async function reloadCurrentTournament() {
-    const [m, p, tRaw, gRaw, fRaw, srRaw, memRaw] = await Promise.all([
+    const [m, p, tRaw, gRaw, fRaw, rRaw, srRaw, memRaw] = await Promise.all([
       dbGet(`pub/${currentTid}/meta`),
       dbGet(`pub/${currentTid}/promo`),
       dbGet(`pub/${currentTid}/teams`),
       dbGet(`pub/${currentTid}/groups`),
       dbGet(`pub/${currentTid}/fixtures`),
+      dbGet(`pub/${currentTid}/results`).catch(() => null),
       dbGet(`scorerRequests/${currentTid}`).catch(() => null),
       dbGet(`members/${currentTid}`).catch(() => null)
     ]);
@@ -77,6 +79,9 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     teams = tRaw ? Object.entries(tRaw).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.order || 0) - (b.order || 0)) : [];
     groups = gRaw ? Object.entries(gRaw).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.order || 0) - (b.order || 0)) : [];
     fixtures = fRaw ? Object.entries(fRaw).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.order || 0) - (b.order || 0)) : [];
+    usedTeamIds = new Set();
+    for (const fx of fixtures) { if (fx.aId) usedTeamIds.add(fx.aId); if (fx.bId) usedTeamIds.add(fx.bId); }
+    for (const res of Object.values(rRaw || {})) { if (res?.aId) usedTeamIds.add(res.aId); if (res?.bId) usedTeamIds.add(res.bId); }
     scorerRequests = srRaw ? Object.entries(srRaw).map(([uid, v]) => ({ uid, ...v })) : [];
     membersMap = memRaw || {};
     renderWorkspace();
@@ -214,11 +219,13 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     host.appendChild(boardHost);
 
     createTeamPoolBoard(boardHost, {
+      tid: currentTid,
       useGroups: meta.useGroups === true || groups.length > 0,
       groups,
       teams,
+      usedTeamIds,
       onChangeMode: async (nextUse) => {
-        const updates = {};
+        const updates = { [`pub/${currentTid}/meta/useGroups`]: Boolean(nextUse) };
         if (nextUse && !groups.length) {
           const gA = randomId('grp') + 'a';
           const gB = randomId('grp') + 'b';
@@ -227,12 +234,11 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
           teams.forEach((tm, idx) => {
             if (!tm.groupId) updates[`pub/${currentTid}/teams/${tm.id}/groupId`] = idx % 2 === 0 ? gA : gB;
           });
-        } else if (!nextUse && groups.length) {
-          // Keep teams, clear pool assignments & remove empty pools cleanly
+        } else if (!nextUse) {
           for (const g of groups) updates[`pub/${currentTid}/groups/${g.id}`] = null;
           for (const tm of teams) updates[`pub/${currentTid}/teams/${tm.id}/groupId`] = '';
         }
-        if (Object.keys(updates).length) await dbUpdate(updates);
+        await dbUpdate(updates);
         invalidateColdCache(`pub/${currentTid}`);
         await reloadCurrentTournament();
       },
@@ -240,6 +246,26 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
         await dbSet(`pub/${currentTid}/groups/${randomId('grp')}`, { name: name.slice(0, 40), order: groups.length + 1 });
         invalidateColdCache(`pub/${currentTid}`);
         showSnackbar(`${name} added.`);
+        reloadCurrentTournament();
+      },
+      onRenameGroup: async (gid, newName) => {
+        await dbUpdate({ [`pub/${currentTid}/groups/${gid}/name`]: newName.slice(0, 40) });
+        invalidateColdCache(`pub/${currentTid}`);
+        showSnackbar(t('app.saved'));
+        reloadCurrentTournament();
+      },
+      onEditTeam: async (teamId, patch) => {
+        const existing = teams.find((x) => x.id === teamId) || {};
+        await dbSet(`pub/${currentTid}/teams/${teamId}`, {
+          name: patch.name,
+          short: patch.short,
+          color: patch.color,
+          logoUrl: patch.logoUrl || '',
+          groupId: existing.groupId || '',
+          order: existing.order || 1
+        });
+        invalidateColdCache(`pub/${currentTid}`);
+        showSnackbar(t('app.saved'));
         reloadCurrentTournament();
       },
       onDeleteGroup: async (gid) => {
@@ -477,7 +503,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
 
   // ==================== 5. Promo Tab (Message, Ticker, Prizes, Break Banners — strictly Organiser/Admin) ====================
   async function savePromoSub(sub, data) {
-    try { await dbSet(`pub/${currentTid}/promo/${sub}`, data); invalidateColdCache(`pub/${currentTid}`); showSnackbar(t('app.saved')); }
+    try { await dbUpdate({ [`pub/${currentTid}/promo/${sub}`]: data, [`pub/${currentTid}/promo/updatedAt`]: Date.now() }); invalidateColdCache(`pub/${currentTid}`); showSnackbar(t('app.saved')); }
     catch (err) { showSnackbar(err?.message || 'Could not save.'); }
   }
 

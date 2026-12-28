@@ -65,12 +65,13 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
     return () => {};
   }
 
+  const DRAFT_KEY = 'vz_create_draft_v2';
   let step = 1;
   let posterPreviewUrl = '';
   let createdInfo = null;
   const presets = getSiteConfig()?.themePresets || PALETTE.slice(0, 6).map((hex, i) => ({ nameEn: `Color ${i + 1}`, hex }));
 
-  const draft = {
+  const defaultDraft = {
     name: '',
     slug: '',
     description: '',
@@ -99,7 +100,26 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
     autoRR: true
   };
 
-  const root = el('section', { class: 'stack', style: { maxWidth: '760px', margin: '0 auto' } });
+  let draft = { ...defaultDraft };
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      if (saved.step >= 1 && saved.step <= 4) step = saved.step;
+      if (saved.draft) draft = { ...defaultDraft, ...saved.draft, posterFile: null };
+    }
+  } catch { /* ignore */ }
+
+  function saveDraft() {
+    try {
+      const { posterFile, ...serializable } = draft;
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ step, draft: serializable }));
+    } catch { /* ignore */ }
+  }
+  function clearDraft() {
+    try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+  }
+
+  const root = el('section', { class: 'stack', style: { maxWidth: '760px', margin: '0 auto' }, onInput: () => saveDraft(), onChange: () => saveDraft() });
   container.appendChild(root);
 
   function renderSuccess() {
@@ -151,6 +171,7 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
   function render() {
     if (destroyed) return;
     if (createdInfo) { renderSuccess(); return; }
+    saveDraft();
     clearNode(root);
 
     const stepLabels = [t('create.step1'), t('create.step2'), t('create.step3'), t('create.step4')];
@@ -246,7 +267,7 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
           ),
           prevBox
         ),
-        el('div', { class: 'row-between' }, el('a', { class: 'btn text', href: '#/' }, t('app.cancel')), el('button', {
+        el('div', { class: 'row-between' }, el('a', { class: 'btn text', href: '#/', onClick: () => clearDraft() }, t('app.cancel')), el('button', {
           type: 'button', class: 'btn filled', onClick: () => {
             if (draft.name.trim().length < 2) { showSnackbar('Enter tournament name.'); return; }
             if (draft.slug.length < 2) draft.slug = slugify(draft.name, { fallbackPrefix: 'cup' });
@@ -339,6 +360,13 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
         },
         onAddGroup: (name) => {
           draft.groups.push({ id: randomId('grp'), name, order: draft.groups.length + 1 });
+          saveDraft();
+          board.update({ groups: draft.groups });
+        },
+        onRenameGroup: (gid, newName) => {
+          const g = draft.groups.find((x) => x.id === gid);
+          if (g) g.name = newName;
+          saveDraft();
           board.update({ groups: draft.groups });
         },
         onDeleteGroup: (gid) => {
@@ -348,6 +376,13 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
         },
         onAddTeams: (list) => {
           draft.teams.push(...list);
+          saveDraft();
+          board.update({ teams: draft.teams });
+        },
+        onEditTeam: (teamId, patch) => {
+          const tm = draft.teams.find((x) => x.id === teamId);
+          if (tm) Object.assign(tm, patch);
+          saveDraft();
           board.update({ teams: draft.teams });
         },
         onMoveTeam: (teamId, newGid) => {
@@ -357,6 +392,7 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
         },
         onDeleteTeam: (teamId) => {
           draft.teams = draft.teams.filter((x) => x.id !== teamId);
+          saveDraft();
           board.update({ teams: draft.teams });
         }
       });
@@ -486,6 +522,7 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
 
       await dbUpdate(stepB);
       invalidateColdCache('pub/index');
+      clearDraft();
       createdInfo = { tid, slug: finalSlug, name: draft.name.trim(), approved: isApprovedNow, autoApproveSetting };
       onCreated?.(tid);
       render();

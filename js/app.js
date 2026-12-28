@@ -120,24 +120,9 @@ function refreshSettingsMenu() {
   });
 }
 
-function syncSubHeader(route) {
+function syncSubHeader() {
   const langBtn = document.getElementById('lang-toggle-btn');
   if (langBtn && i18nReady) langBtn.textContent = t('app.switchToOtherLang');
-
-  const crumb = document.getElementById('route-crumb');
-  if (!crumb || !i18nReady) return;
-  const [s0] = route.segments;
-  const map = {
-    '': t('nav.tournaments'),
-    create: t('create.title'),
-    t: t('nav.live'),
-    scorer: t('scorer.title'),
-    organiser: t('org.title'),
-    admin: t('admin.title'),
-    me: t('auth.profile'),
-    register: t('auth.signIn')
-  };
-  crumb.textContent = map[s0 || ''] || '';
 }
 
 function applySiteBranding(settings) {
@@ -337,7 +322,13 @@ async function renderRoute(route) {
   const backBtn = document.getElementById('back-nav-btn');
   if (backBtn) {
     backBtn.appendChild(m3Icon('arrowLeft', 'lg'));
-    backBtn.addEventListener('click', () => goBack());
+    backBtn.addEventListener('click', async () => {
+      if (typeof window.__vzBeforeLeave === 'function') {
+        const allow = await window.__vzBeforeLeave();
+        if (!allow) return;
+      }
+      goBack();
+    });
   }
 
   const offlineBanner = document.getElementById('offline-banner');

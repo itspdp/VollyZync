@@ -160,7 +160,7 @@ export function mountDirectoryView(container) {
 
   async function scanOngoingLiveMatches(liveTourneys) {
     const found = [];
-    await Promise.all(liveTourneys.slice(0, 6).map(async (tr) => {
+    await Promise.all(liveTourneys.slice(0, 8).map(async (tr) => {
       try {
         const res = await fetchRestNode(`pub/${tr.id}/live`);
         const liveMap = res.data || {};
@@ -182,8 +182,8 @@ export function mountDirectoryView(container) {
       if (destroyed) return;
       allItems = raw ? Object.entries(raw).map(([id, v]) => ({ id, ...v })) : [];
       renderList();
-      const ongoing = allItems.filter((i) => i && i.status === 'live' && i.approved !== false);
-      if (ongoing.length) scanOngoingLiveMatches(ongoing);
+      const activeCandidates = allItems.filter((i) => i && (i.status === 'live' || i.status === 'upcoming') && i.approved !== false);
+      if (activeCandidates.length) scanOngoingLiveMatches(activeCandidates);
     })
     .catch((err) => {
       if (destroyed) return;

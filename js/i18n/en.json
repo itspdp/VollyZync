@@ -266,5 +266,18 @@
   "admin.removeLimitAll": "Remove Limit for All Tournaments",
   "admin.resetEditsAll": "Reset Edits (0) for All Tournaments",
   "admin.removeLimitOne": "Make Unlimited",
-  "admin.applyLimitOne": "Enable 5-Edit Limit"
+  "admin.applyLimitOne": "Enable 5-Edit Limit",
+  "app.shareWa": "WhatsApp Score",
+  "board.editTeam": "Edit Team",
+  "board.renamePool": "Rename Pool",
+  "board.deleteTeamTitle": "Delete team?",
+  "board.deleteTeamInUse": "Warning: this team is already used in scheduled fixtures or completed results. Deleting it may leave raw IDs in the schedule.",
+  "board.deleteTeamConfirm": "Remove this team from the tournament?",
+  "scorer.discardMatch": "Discard Match",
+  "scorer.discardTitle": "Discard this live match?",
+  "scorer.discardBody": "This clears the court without saving a result and resets the linked fixture back to scheduled.",
+  "scorer.leaveConfirmTitle": "Leave live match?",
+  "scorer.leaveConfirmBody": "A match is currently live on this court. You can return anytime from My Matches.",
+  "scorer.leaveConfirmBtn": "Leave Court",
+  "scorer.shortcutsHint": "Keyboard: A/← Team A · B/→ Team B · Z Undo · S Serve · P Pause"
 }

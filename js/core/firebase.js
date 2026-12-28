@@ -68,6 +68,8 @@ export async function initFirebase(baseUrl = '.') {
   fbApp = modApp.getApps().length ? modApp.getApps()[0] : modApp.initializeApp(firebaseConfig);
   fbAuth = modAuth.getAuth(fbApp);
   fbDb = modDb.getDatabase(fbApp);
+  // Complete any pending mobile redirect sign-in silently
+  modAuth.getRedirectResult(fbAuth).catch(() => {});
 
   window.addEventListener('online', () => { flushOfflineQueue(); });
 
@@ -184,8 +186,17 @@ export async function signInWithGoogle() {
   }
   const provider = new modAuth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await modAuth.signInWithPopup(fbAuth, provider);
-  return cred.user;
+  try {
+    const cred = await modAuth.signInWithPopup(fbAuth, provider);
+    return cred.user;
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await modAuth.signInWithRedirect(fbAuth, provider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser() {
@@ -264,4 +275,21 @@ export async function flushOfflineQueue() {
   }
   localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
   return flushed;
+}
+
+
+export function getOfflineQueueForPath(path) {
+  try {
+    const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+    return q.find((item) => item.path === path) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearOfflineQueueForPath(path) {
+  try {
+    const q = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q.filter((item) => item.path !== path)));
+  } catch { /* ignore */ }
 }

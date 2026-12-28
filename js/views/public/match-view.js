@@ -6,7 +6,7 @@
  * - A court key (court-1) -> shows live scoreboard for that court
  * Includes direct Copy Link, Native Share, and scannable QR code.
  */
-import { el, clearNode, m3Icon, getContrastColor } from '../../core/dom.js';
+import { el, clearNode, m3Icon, getContrastColor, buildScoreShareUrl } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { fetchColdNode, subscribeLiveNode } from '../../core/transport.js';
 import { emptyState, showSnackbar, openModal } from '../../core/ui.js';
@@ -48,9 +48,17 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
     const results = resRaw || {};
 
     const matchUrl = window.location.href;
+    const waBtn = el('a', {
+      class: 'btn whatsapp sm',
+      href: `https://wa.me/?text=${encodeURIComponent(matchUrl)}`,
+      target: '_blank',
+      rel: 'noopener noreferrer'
+    }, '💬 ', t('app.shareWa'));
+
     const shareBar = el('div', { class: 'row-between' },
       el('a', { class: 'btn tonal sm', href: `#/t/${encodeURIComponent(slug)}` }, '← ', t('pub.backToTournament')),
       el('div', { class: 'btn-row' },
+        waBtn,
         el('button', {
           type: 'button', class: 'btn tonal sm',
           onClick: async () => {
@@ -92,6 +100,12 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
       const tA = teams[linkedResult.aId] || { name: linkedResult.aName || linkedResult.aId, color: '#1B6B52' };
       const tB = teams[linkedResult.bId] || { name: linkedResult.bName || linkedResult.bId, color: '#1D4ED8' };
       const winName = linkedResult.winnerId === linkedResult.aId ? tA.name : tB.name;
+      waBtn.setAttribute('href', buildScoreShareUrl({
+        tournamentName: meta?.name || slug,
+        aName: tA.name, bName: tB.name, aPts: linkedResult.setsA, bPts: linkedResult.setsB,
+        setsA: linkedResult.setsA, setsB: linkedResult.setsB, hist: linkedResult.sets || [],
+        statusLabel: 'FINAL', matchUrl
+      }));
 
       bodyHost.appendChild(el('section', { class: 'card elevated stack', style: { textAlign: 'center' } },
         el('div', { class: 'row', style: { justifyContent: 'center' } },
@@ -168,11 +182,25 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
         }
         if (matchedCourt && liveMap?.[matchedCourt] && liveMap[matchedCourt].st !== 'idle') {
           previewHost.hidden = true;
-          if (!heroCtrl) heroCtrl = createLiveHero(liveHost, { tid, slug, lockedCourt: matchedCourt });
-          heroCtrl.update({ tid, liveMap, promo, transportInfo });
+          if (!heroCtrl) heroCtrl = createLiveHero(liveHost, { tid, slug, tournamentName: meta?.name || slug, lockedCourt: matchedCourt });
+          heroCtrl.update({ tid, tournamentName: meta?.name || slug, liveMap, promo, transportInfo });
+          const st = liveMap[matchedCourt];
+          waBtn.setAttribute('href', buildScoreShareUrl({
+            tournamentName: meta?.name || slug,
+            aName: st.aName, bName: st.bName, aPts: st.aPts, bPts: st.bPts,
+            setsA: st.aSets || 0, setsB: st.bSets || 0, setNo: (st.hist?.length || 0) + 1,
+            hist: st.hist || [], statusLabel: 'LIVE', matchUrl
+          }));
         } else if (matchId.startsWith('court-')) {
-          if (!heroCtrl) heroCtrl = createLiveHero(liveHost, { tid, slug, lockedCourt: matchedCourt });
-          heroCtrl.update({ tid, liveMap, promo, transportInfo });
+          if (!heroCtrl) heroCtrl = createLiveHero(liveHost, { tid, slug, tournamentName: meta?.name || slug, lockedCourt: matchedCourt });
+          heroCtrl.update({ tid, tournamentName: meta?.name || slug, liveMap, promo, transportInfo });
+          const st = liveMap[matchedCourt];
+          waBtn.setAttribute('href', buildScoreShareUrl({
+            tournamentName: meta?.name || slug,
+            aName: st.aName, bName: st.bName, aPts: st.aPts, bPts: st.bPts,
+            setsA: st.aSets || 0, setsB: st.bSets || 0, setNo: (st.hist?.length || 0) + 1,
+            hist: st.hist || [], statusLabel: 'LIVE', matchUrl
+          }));
         } else {
           previewHost.hidden = false;
           clearNode(liveHost);

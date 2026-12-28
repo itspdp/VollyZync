@@ -8,7 +8,7 @@
 import { el, clearNode, safeImg, safeUrl, m3Icon, buildWhatsappUrl, sanitizePhoneDigits } from '../../core/dom.js';
 import { resolveImageRef } from '../../core/media.js';
 import { t, getLang } from '../../core/i18n.js';
-import { fetchColdNode, subscribeLiveNode } from '../../core/transport.js';
+import { fetchColdNode, fetchRestNode, subscribeLiveNode } from '../../core/transport.js';
 import { session, dbSet, dbWatch, signInWithGoogle } from '../../core/firebase.js';
 import { computeStandings } from '../../engine/engine.js';
 import { emptyState, showSnackbar, openSupportCard, openModal } from '../../core/ui.js';
@@ -37,6 +37,8 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
   let heroCtrl = null;
   let tid = null;
   let lastColdVer = null;
+  let lastPromoTs = 0;
+  let promoCheckTimer = null;
   let showCompletedFixtures = false;
   let myScorerReq = null;
 
@@ -63,7 +65,9 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
     { id: 'fixtures', label: t('nav.fixtures') },
     { id: 'info', label: t('nav.info') }
   ];
-  let activeTab = ['results', 'table', 'fixtures', 'info'].includes(tab) ? (tab === 'results' ? 'live' : tab) : 'live';
+  const explicitTab = ['results', 'table', 'fixtures', 'info'].includes(tab);
+  let smartDefaultApplied = explicitTab;
+  let activeTab = explicitTab ? (tab === 'results' ? 'live' : tab) : 'live';
 
   function renderTabs() {
     clearNode(tabBar);
@@ -406,7 +410,14 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
     }
 
     const courts = Array.isArray(meta?.courts) && meta.courts.length ? meta.courts.map(String) : ['1'];
-    heroCtrl?.update({ tid, promo, courts });
+    if (!smartDefaultApplied) {
+      smartDefaultApplied = true;
+      if (state.results.length === 0) {
+        if (state.fixtures.some((f) => f.status !== 'done')) activeTab = 'fixtures';
+        else if (state.teams.length > 0) activeTab = 'table';
+      }
+    }
+    heroCtrl?.update({ tid, tournamentName: meta?.name || slug, promo, courts });
     renderPromoHeader();
     renderTabs();
     renderTabContent();
@@ -433,6 +444,24 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
         });
       }
 
+      lastPromoTs = Number(state.promo?.updatedAt || 0);
+      promoCheckTimer = setInterval(async () => {
+        if (destroyed || document.visibilityState === 'hidden' || !tid) return;
+        try {
+          const r = await fetchRestNode(`pub/${tid}/promo/updatedAt`);
+          const ts = Number(r.data || 0);
+          if (ts > lastPromoTs) {
+            lastPromoTs = ts;
+            const nextPromo = await fetchColdNode(`pub/${tid}/promo`, { force: true });
+            if (!destroyed) {
+              state.promo = nextPromo;
+              heroCtrl?.update({ promo: nextPromo });
+              renderPromoHeader();
+            }
+          }
+        } catch { /* ignore */ }
+      }, 25000);
+
       const mode = siteSettings?.transportMode === 'realtime-first' ? 'realtime-first' : 'spark-hybrid';
       unsubLive = subscribeLiveNode(`pub/${tid}/live`, {
         mode,
@@ -455,6 +484,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
 
   return () => {
     destroyed = true;
+    clearInterval(promoCheckTimer);
     if (unsubLive) unsubLive();
     if (unsubReq) unsubReq();
     if (heroCtrl) heroCtrl.destroy();

@@ -7,7 +7,7 @@
 import { el, clearNode, randomId, isValidHttpsUrl, isValidImageRef, safeImg, m3Icon, buildWhatsappUrl, sanitizePhoneDigits } from '../../core/dom.js';
 import { resolveImageRef } from '../../core/media.js';
 import { t } from '../../core/i18n.js';
-import { dbGet, dbUpdate } from '../../core/firebase.js';
+import { session, dbGet, dbUpdate } from '../../core/firebase.js';
 import { DEFAULT_POINTS_SYSTEM } from '../../engine/engine.js';
 import { openModal, confirmDialog, showSnackbar, emptyState, createImagePicker } from '../../core/ui.js';
 import { invalidateColdCache } from '../../core/transport.js';
@@ -168,8 +168,10 @@ export function mountAdminTournaments(container, { autoCreate = false, reviewTid
             const courts = courtsIn.value.split(',').map((s) => s.trim()).filter(Boolean);
             if (!courts.length) courts.push('1');
             const updatedContacts = cInputs.map(({ role, nIn, pIn }) => ({ role, name: nIn.value.trim(), phone: pIn.value.trim() }));
+            const ownerUid = meta.ownerUid || session.user?.uid || 'admin';
             const updatedMeta = {
               ...meta,
+              ownerUid,
               name: nameIn.value.trim(),
               status: statusSel.value,
               approved: approvedSw.checked,
@@ -195,7 +197,7 @@ export function mountAdminTournaments(container, { autoCreate = false, reviewTid
               [`pub/${tid}/meta`]: updatedMeta,
               [`pub/index/${tid}`]: {
                 slug: meta.slug, name: updatedMeta.name, dates: datesStr, venue: updatedMeta.venue,
-                status: updatedMeta.status, approved: updatedMeta.approved, ownerUid: meta.ownerUid || '',
+                status: updatedMeta.status, approved: updatedMeta.approved, ownerUid,
                 accentColor: updatedMeta.accentColor, posterRef: nextPosterRef, thumbRef: nextThumbRef,
                 activeCourts: courts.length
               },
@@ -218,12 +220,13 @@ export function mountAdminTournaments(container, { autoCreate = false, reviewTid
     const newTid = randomId('t');
     const newSlug = `${meta.slug}-copy-${Math.random().toString(36).slice(2, 5)}`;
     const newName = `${meta.name} (Copy)`;
-    const clonedMeta = { ...meta, name: newName, slug: newSlug, status: 'draft', approved: false, editCount: 0, editLimitDisabled: false, posterRef: '', thumbRef: '' };
+    const ownerUid = meta.ownerUid || session.user?.uid || 'admin';
+    const clonedMeta = { ...meta, ownerUid, name: newName, slug: newSlug, status: 'draft', approved: false, editCount: 0, editLimitDisabled: false, posterRef: '', thumbRef: '' };
     await dbUpdate({
       [`pub/slugs/${newSlug}`]: newTid,
       [`pub/index/${newTid}`]: {
         slug: newSlug, name: newName, dates: '', venue: meta.venue || '',
-        status: 'draft', approved: false, ownerUid: meta.ownerUid || '',
+        status: 'draft', approved: false, ownerUid,
         accentColor: meta.accentColor || '#1B6B52', posterRef: '', thumbRef: '',
         activeCourts: (meta.courts || ['1']).length
       },

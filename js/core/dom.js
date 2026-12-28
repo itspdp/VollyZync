@@ -184,7 +184,8 @@ const ICON_PATHS = {
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   arrowLeft: '<path d="m15 18-6-6 6-6"/>',
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
-  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'
 };
 
 export function m3Icon(name, className = '') {
@@ -211,4 +212,33 @@ export function detectInAppBrowser(ua = navigator.userAgent || '') {
 export function randomId(prefix = 'id') {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now().toString(36)}${rand}`;
+}
+
+
+/**
+ * Build a WhatsApp share URL with a clean formatted volleyball score card.
+ */
+export function buildScoreShareUrl({
+  tournamentName = 'VollyZync',
+  aName = 'Team A',
+  bName = 'Team B',
+  aPts = 0,
+  bPts = 0,
+  setsA = 0,
+  setsB = 0,
+  setNo = 1,
+  hist = [],
+  statusLabel = 'LIVE',
+  matchUrl = ''
+}) {
+  const lines = [
+    `🏐 *${tournamentName}* (${statusLabel})`,
+    `*${aName}* ${aPts} – ${bPts} *${bName}*`,
+    `Sets: ${setsA} – ${setsB}${statusLabel === 'LIVE' ? ` (Set ${setNo})` : ''}`
+  ];
+  if (Array.isArray(hist) && hist.length) {
+    lines.push(`Set Scores: ${hist.map((s) => `${s.a}-${s.b}`).join(', ')}`);
+  }
+  if (matchUrl) lines.push(`Watch live: ${matchUrl}`);
+  return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
 }

@@ -211,6 +211,7 @@ export function mountSetupStepper(container, { tid, fixId = '' }) {
         updates[`pub/${tid}/fixtures/${draft.fixId}/court`] = draft.court;
       }
       await dbUpdate(updates);
+      localStorage.removeItem(`vz_undo_v2_${tid}_${draft.court}`);
       pushRecentIds([tA.id, tB.id]);
       navigate(`#/scorer/${encodeURIComponent(tid)}/court/${encodeURIComponent(draft.court)}`);
     } catch (err) {

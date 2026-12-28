@@ -266,5 +266,18 @@
   "admin.removeLimitAll": "सभी टूर्नामेंट से लिमिट हटाएं",
   "admin.resetEditsAll": "सभी के एडिट (0) रीसेट करें",
   "admin.removeLimitOne": "अनलिमिटेड करें",
-  "admin.applyLimitOne": "लिमिट चालू करें"
+  "admin.applyLimitOne": "लिमिट चालू करें",
+  "app.shareWa": "WhatsApp स्कोर",
+  "board.editTeam": "टीम एडिट करें",
+  "board.renamePool": "पूल का नाम बदलें",
+  "board.deleteTeamTitle": "टीम हटाएं?",
+  "board.deleteTeamInUse": "चेतावनी: यह टीम पहले से मैचों या रिज़ल्ट में जुड़ी हुई है। हटाने पर शेड्यूल में नाम हट सकता है।",
+  "board.deleteTeamConfirm": "इस टीम को टूर्नामेंट से हटा दें?",
+  "scorer.discardMatch": "मैच रद्द करें",
+  "scorer.discardTitle": "यह लाइव मैच रद्द करें?",
+  "scorer.discardBody": "यह बिना रिज़ल्ट सेव किए कोर्ट खाली कर देगा और जुड़े हुए फिक्स्चर को फिर से शेड्यूल कर देगा।",
+  "scorer.leaveConfirmTitle": "लाइव मैच से बाहर जाएं?",
+  "scorer.leaveConfirmBody": "इस कोर्ट पर अभी लाइव मैच चल रहा है। आप 'मेरे मैच' से कभी भी वापस आ सकते हैं।",
+  "scorer.leaveConfirmBtn": "कोर्ट से बाहर जाएं",
+  "scorer.shortcutsHint": "कीबोर्ड: A/← टीम A · B/→ टीम B · Z Undo · S सर्विस · P रोकें"
 }

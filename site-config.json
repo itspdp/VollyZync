@@ -1,49 +1,49 @@
 {
-  "appVersion": "2.2.0",
+  "appVersion": "2.3.0",
   "firebaseSdkVersion": "11.0.2",
   "adminBootstrapUid": "G70T07UXaKYo7PxbvklD77qcdhB3",
   "themePresets": [
     {
       "id": "emerald",
       "nameEn": "Emerald",
-      "nameHi": "\u090f\u092e\u0930\u0932\u094d\u0921",
+      "nameHi": "एमरल्ड",
       "hex": "#1B6B52"
     },
     {
       "id": "blue",
       "nameEn": "Blue",
-      "nameHi": "\u092c\u094d\u0932\u0942",
+      "nameHi": "ब्लू",
       "hex": "#1D4ED8"
     },
     {
       "id": "terracotta",
       "nameEn": "Clay",
-      "nameHi": "\u091f\u0947\u0930\u093e\u0915\u094b\u091f\u093e",
+      "nameHi": "टेराकोटा",
       "hex": "#B44324"
     },
     {
       "id": "indigo",
       "nameEn": "Indigo",
-      "nameHi": "\u0907\u0902\u0921\u093f\u0917\u094b",
+      "nameHi": "इंडिगो",
       "hex": "#4338CA"
     },
     {
       "id": "amber",
       "nameEn": "Amber",
-      "nameHi": "\u090f\u092e\u094d\u092c\u0930",
+      "nameHi": "एम्बर",
       "hex": "#B45309"
     },
     {
       "id": "crimson",
       "nameEn": "Crimson",
-      "nameHi": "\u0915\u094d\u0930\u093f\u092e\u0938\u0928",
+      "nameHi": "क्रिमसन",
       "hex": "#BE123C"
     }
   ],
   "defaults": {
     "appName": "VollyZync",
     "taglineEn": "Live Volleyball Scoring & Tournaments",
-    "taglineHi": "\u0932\u093e\u0907\u0935 \u0935\u0949\u0932\u0940\u092c\u0949\u0932 \u0938\u094d\u0915\u094b\u0930\u093f\u0902\u0917 \u0914\u0930 \u091f\u0942\u0930\u094d\u0928\u093e\u092e\u0947\u0902\u091f",
+    "taglineHi": "लाइव वॉलीबॉल स्कोरिंग और टूर्नामेंट",
     "logoUrl": "",
     "seedColor": "#1B6B52",
     "defaultLang": "en",
