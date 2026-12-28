@@ -34,11 +34,12 @@ export function mountAdminPeople(container, { tournaments = [] } = {}) {
     const checks = {};
     for (const tr of tournaments) {
       const m = curMemb[tr.id] || {};
-      const cSc = el('input', { type: 'checkbox', checked: Boolean(m.scorer) });
-      const cOr = el('input', { type: 'checkbox', checked: Boolean(m.organiser) });
-      checks[tr.id] = { cSc, cOr };
+      const isOwnerOfThis = Boolean(m.owner || tr.ownerUid === person.uid);
+      const cSc = el('input', { type: 'checkbox', checked: Boolean(m.scorer || isOwnerOfThis) });
+      const cOr = el('input', { type: 'checkbox', checked: Boolean(m.organiser || isOwnerOfThis) });
+      checks[tr.id] = { cSc, cOr, isOwnerOfThis };
       tourneyRows.appendChild(el('div', { class: 'card tonal row-between' },
-        el('strong', {}, tr.name),
+        el('div', { class: 'row' }, el('strong', {}, tr.name), isOwnerOfThis ? el('span', { class: 'badge success' }, 'OWNER') : null),
         el('div', { class: 'row' },
           el('label', { class: 'row', style: { gap: '6px' } }, cSc, 'Scorer'),
           el('label', { class: 'row', style: { gap: '6px' } }, cOr, 'Organiser')
@@ -65,17 +66,24 @@ export function mountAdminPeople(container, { tournaments = [] } = {}) {
               [`users/${person.uid}/status`]: 'approved',
               [`users/${person.uid}/roles`]: { scorer: roleScorer.checked, organiser: roleOrg.checked }
             };
-            for (const tr of tournaments) {
-              const sc = checks[tr.id].cSc.checked;
-              const or = checks[tr.id].cOr.checked;
-              const val = (sc || or) ? { scorer: sc, organiser: or } : null;
-              updates[`members/${tr.id}/${person.uid}`] = val;
-              updates[`userMemberships/${person.uid}/${tr.id}`] = val;
+            try {
+              for (const tr of tournaments) {
+                const { cSc, cOr, isOwnerOfThis } = checks[tr.id];
+                const sc = cSc.checked;
+                const or = cOr.checked;
+                const val = (sc || or || isOwnerOfThis)
+                  ? { ...(isOwnerOfThis ? { owner: true } : {}), scorer: sc || isOwnerOfThis, organiser: or || isOwnerOfThis }
+                  : null;
+                updates[`members/${tr.id}/${person.uid}`] = val;
+                updates[`userMemberships/${person.uid}/${tr.id}`] = val;
+              }
+              await dbUpdate(updates);
+              showSnackbar(`${person.displayName} approved and updated.`);
+              d.close();
+              load();
+            } catch (err) {
+              showSnackbar(err?.message || 'Could not update person.');
             }
-            await dbUpdate(updates);
-            showSnackbar(`${person.displayName} approved and updated.`);
-            d.close();
-            load();
           }
         }
       ]
@@ -83,9 +91,7 @@ export function mountAdminPeople(container, { tournaments = [] } = {}) {
   }
 
   async function setStatus(person, status) {
-    await dbUpdate({ [`users/${person.uid}/status`]: status });
-    showSnackbar(`${person.displayName} marked ${status}.`);
-    load();
+    try { await dbUpdate({ [`users/${person.uid}/status`]: status }); showSnackbar(`${person.displayName} marked ${status}.`); load(); } catch (err) { showSnackbar(err?.message || 'Could not update status.'); }
   }
 
   function renderPersonCard(p) {

@@ -1,7 +1,7 @@
 /**
  * Scorer Home: Assigned Tournaments, Live Courts, Ready Fixtures (with Match URL copy) & Private Share Link (with QR).
  */
-import { el, clearNode, safeUrl, m3Icon } from '../../core/dom.js';
+import { el, clearNode, safeUrl, m3Icon, copyText } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { session, getAssignedTournaments, dbGet } from '../../core/firebase.js';
 import { emptyState, showSnackbar } from '../../core/ui.js';
@@ -82,14 +82,14 @@ export function mountScorerHome(container, { activeTid = '', section = 'matches'
         el('div', { class: 'btn-row' },
           el('button', {
             type: 'button', class: 'btn filled',
-            onClick: async () => { await navigator.clipboard.writeText(url); showSnackbar(t('app.copied')); }
+            onClick: async () => { const ok = await copyText(url); showSnackbar(ok ? t('app.copied') : url); }
           }, t('app.copy')),
           el('button', {
             type: 'button', class: 'btn tonal',
             onClick: async () => {
               if (navigator.share) { try { await navigator.share({ title: currentMeta.name, url }); return; } catch { /* cancel */ } }
-              await navigator.clipboard.writeText(url);
-              showSnackbar(t('app.copied'));
+              const ok = await copyText(url);
+              showSnackbar(ok ? t('app.copied') : url);
             }
           }, t('app.share'))
         )
@@ -145,15 +145,20 @@ export function mountScorerHome(container, { activeTid = '', section = 'matches'
         ),
         el('h3', {}, `${nA} vs ${nB}`),
         el('div', { class: 'btn-row' },
-          el('a', {
-            class: 'btn tonal',
-            href: `#/scorer/${encodeURIComponent(currentTid)}/setup?fix=${encodeURIComponent(f.id)}`
-          }, t('scorer.startMatch')),
+          f.status === 'live'
+            ? el('a', {
+                class: 'btn filled',
+                href: `#/scorer/${encodeURIComponent(currentTid)}/court/${encodeURIComponent(f.court || '1')}`
+              }, t('scorer.resumeLive'))
+            : el('a', {
+                class: 'btn tonal',
+                href: `#/scorer/${encodeURIComponent(currentTid)}/setup?fix=${encodeURIComponent(f.id)}`
+              }, t('scorer.startMatch')),
           el('button', {
             type: 'button',
             class: 'icon-btn tonal',
             'aria-label': t('app.copyMatchLink'),
-            onClick: async () => { await navigator.clipboard.writeText(matchUrl); showSnackbar(t('app.copied')); }
+            onClick: async () => { const ok = await copyText(matchUrl); showSnackbar(ok ? t('app.copied') : matchUrl); }
           }, m3Icon('link'))
         )
       ));

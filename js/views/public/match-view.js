@@ -1,12 +1,10 @@
 /**
- * Dedicated Individual Match URL Page (#/t/<slug>/match/<matchId>)
- * Works seamlessly whether <matchId> is:
- * - A fixture ID (fx_...) -> shows Upcoming card, Live Scoreboard, or Final Result automatically
- * - A result ID (res_...) -> shows full set-by-set official scorecard
- * - A court key (court-1) -> shows live scoreboard for that court
- * Includes direct Copy Link, Native Share, and scannable QR code.
+ * Dedicated Individual Match URL Page (#/t/<slug>/match/<matchId>) (v2.4)
+ * - Safely handles idle/empty court-X URLs (zero null dereference)
+ * - Automatically detects when a live fixture finishes and refreshes to display the FINAL scorecard
+ * - Includes reliable Copy Link, WhatsApp Live/Final Score button, and offline SVG QR code
  */
-import { el, clearNode, m3Icon, getContrastColor, buildScoreShareUrl } from '../../core/dom.js';
+import { el, clearNode, m3Icon, getContrastColor, buildScoreShareUrl, copyText } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { fetchColdNode, subscribeLiveNode } from '../../core/transport.js';
 import { emptyState, showSnackbar, openModal } from '../../core/ui.js';
@@ -44,8 +42,8 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
     if (destroyed) return;
 
     const teams = teamsRaw || {};
-    const fixtures = fixRaw || {};
-    const results = resRaw || {};
+    let fixtures = fixRaw || {};
+    let results = resRaw || {};
 
     const matchUrl = window.location.href;
     const waBtn = el('a', {
@@ -62,7 +60,8 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
         el('button', {
           type: 'button', class: 'btn tonal sm',
           onClick: async () => {
-            try { await navigator.clipboard.writeText(matchUrl); showSnackbar(t('app.copied')); } catch { showSnackbar(matchUrl); }
+            const ok = await copyText(matchUrl);
+            showSnackbar(ok ? t('app.copied') : matchUrl);
           }
         }, m3Icon('link'), t('app.copyMatchLink')),
         el('button', {
@@ -92,45 +91,51 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
     const bodyHost = el('div', { class: 'stack' });
     root.append(bodyHost, buildFreePromoBanner());
 
-    // Case 1: Completed Result directly or linked from fixture
-    const fixture = fixtures[matchId] || null;
-    const linkedResult = results[matchId] || (fixture?.resultId ? results[fixture.resultId] : null);
-
-    if (linkedResult) {
-      const tA = teams[linkedResult.aId] || { name: linkedResult.aName || linkedResult.aId, color: '#1B6B52' };
-      const tB = teams[linkedResult.bId] || { name: linkedResult.bName || linkedResult.bId, color: '#1D4ED8' };
-      const winName = linkedResult.winnerId === linkedResult.aId ? tA.name : tB.name;
+    function renderFinalResult(resRec) {
+      if (unsubLive) { unsubLive(); unsubLive = null; }
+      if (heroCtrl) { heroCtrl.destroy(); heroCtrl = null; }
+      clearNode(bodyHost);
+      const tA = teams[resRec.aId] || { name: resRec.aName || resRec.aId, color: '#1B6B52' };
+      const tB = teams[resRec.bId] || { name: resRec.bName || resRec.bId, color: '#1D4ED8' };
+      const winName = resRec.winnerId === resRec.aId ? tA.name : tB.name;
       waBtn.setAttribute('href', buildScoreShareUrl({
         tournamentName: meta?.name || slug,
-        aName: tA.name, bName: tB.name, aPts: linkedResult.setsA, bPts: linkedResult.setsB,
-        setsA: linkedResult.setsA, setsB: linkedResult.setsB, hist: linkedResult.sets || [],
+        aName: tA.name, bName: tB.name, aPts: resRec.setsA, bPts: resRec.setsB,
+        setsA: resRec.setsA, setsB: resRec.setsB, hist: resRec.sets || [],
         statusLabel: 'FINAL', matchUrl
       }));
 
       bodyHost.appendChild(el('section', { class: 'card elevated stack', style: { textAlign: 'center' } },
         el('div', { class: 'row', style: { justifyContent: 'center' } },
-          el('span', { class: 'badge completed' }, linkedResult.round || linkedResult.label || t('pub.completed')),
+          el('span', { class: 'badge completed' }, resRec.round || resRec.label || t('pub.completed')),
           el('span', { class: 'badge success' }, `Winner: ${winName}`)
         ),
         el('div', { class: 'hero-board' },
           el('div', { class: 'hero-team', style: { '--team-col': tA.color, '--on-team-col': getContrastColor(tA.color) } },
             el('div', { class: 'hero-team-name' }, tA.name),
-            el('div', { class: 'hero-score' }, String(linkedResult.setsA))
+            el('div', { class: 'hero-score' }, String(resRec.setsA))
           ),
           el('div', { class: 'hero-vs headline-md muted' }, 'FINAL'),
           el('div', { class: 'hero-team', style: { '--team-col': tB.color, '--on-team-col': getContrastColor(tB.color) } },
             el('div', { class: 'hero-team-name' }, tB.name),
-            el('div', { class: 'hero-score' }, String(linkedResult.setsB))
+            el('div', { class: 'hero-score' }, String(resRec.setsB))
           )
         ),
-        Array.isArray(linkedResult.sets) && linkedResult.sets.length
-          ? el('div', { class: 'set-pills' }, ...linkedResult.sets.map((s, i) => el('span', { class: 'set-pill' }, `Set ${i + 1}: ${s.a} – ${s.b}`)))
+        Array.isArray(resRec.sets) && resRec.sets.length
+          ? el('div', { class: 'set-pills' }, ...resRec.sets.map((s, i) => el('span', { class: 'set-pill' }, `Set ${i + 1}: ${s.a} – ${s.b}`)))
           : null
       ));
+    }
+
+    // Case 1: Completed Result already exists
+    const fixture = fixtures[matchId] || null;
+    const linkedResult = results[matchId] || (fixture?.resultId ? results[fixture.resultId] : null);
+    if (linkedResult) {
+      renderFinalResult(linkedResult);
       return;
     }
 
-    // Case 2: Live Court or Fixture (subscribe to live node so scheduled fixture auto-transitions to live!)
+    // Case 2: Live Court or Scheduled/Live Fixture
     const targetCourt = matchId.startsWith('court-')
       ? matchId.slice(6)
       : (fixture?.court ? String(fixture.court) : null);
@@ -161,6 +166,28 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
       return;
     }
 
+    let sawLiveFixture = false;
+    let checkingFinal = false;
+
+    async function checkIfFixtureFinished() {
+      if (checkingFinal || destroyed || matchId.startsWith('court-')) return;
+      checkingFinal = true;
+      try {
+        const [f2, r2] = await Promise.all([
+          fetchColdNode(`pub/${tid}/fixtures`, { force: true }),
+          fetchColdNode(`pub/${tid}/results`, { force: true })
+        ]);
+        if (destroyed) return;
+        fixtures = f2 || {};
+        results = r2 || {};
+        const fx = fixtures[matchId];
+        const finalRes = results[matchId] || (fx?.resultId ? results[fx.resultId] : null);
+        if (finalRes) renderFinalResult(finalRes);
+      } catch { /* ignore */ } finally {
+        checkingFinal = false;
+      }
+    }
+
     const mode = siteSettings?.transportMode === 'realtime-first' ? 'realtime-first' : 'spark-hybrid';
     unsubLive = subscribeLiveNode(`pub/${tid}/live`, {
       mode,
@@ -180,11 +207,13 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
             }
           }
         }
-        if (matchedCourt && liveMap?.[matchedCourt] && liveMap[matchedCourt].st !== 'idle') {
+
+        const st = matchedCourt ? liveMap?.[matchedCourt] : null;
+        if (matchedCourt && st && st.st !== 'idle') {
+          sawLiveFixture = true;
           previewHost.hidden = true;
           if (!heroCtrl) heroCtrl = createLiveHero(liveHost, { tid, slug, tournamentName: meta?.name || slug, lockedCourt: matchedCourt });
           heroCtrl.update({ tid, tournamentName: meta?.name || slug, liveMap, promo, transportInfo });
-          const st = liveMap[matchedCourt];
           waBtn.setAttribute('href', buildScoreShareUrl({
             tournamentName: meta?.name || slug,
             aName: st.aName, bName: st.bName, aPts: st.aPts, bPts: st.bPts,
@@ -192,16 +221,15 @@ export function mountMatchView(container, { slug, matchId, siteSettings }) {
             hist: st.hist || [], statusLabel: 'LIVE', matchUrl
           }));
         } else if (matchId.startsWith('court-')) {
+          // Safe idle court display — NEVER dereference null/idle st!
           if (!heroCtrl) heroCtrl = createLiveHero(liveHost, { tid, slug, tournamentName: meta?.name || slug, lockedCourt: matchedCourt });
           heroCtrl.update({ tid, tournamentName: meta?.name || slug, liveMap, promo, transportInfo });
-          const st = liveMap[matchedCourt];
-          waBtn.setAttribute('href', buildScoreShareUrl({
-            tournamentName: meta?.name || slug,
-            aName: st.aName, bName: st.bName, aPts: st.aPts, bPts: st.bPts,
-            setsA: st.aSets || 0, setsB: st.bSets || 0, setNo: (st.hist?.length || 0) + 1,
-            hist: st.hist || [], statusLabel: 'LIVE', matchUrl
-          }));
+          waBtn.setAttribute('href', `https://wa.me/?text=${encodeURIComponent(`${meta?.name || slug} — Watch live: ${matchUrl}`)}`);
         } else {
+          if (sawLiveFixture) {
+            sawLiveFixture = false;
+            checkIfFixtureFinished();
+          }
           previewHost.hidden = false;
           clearNode(liveHost);
         }

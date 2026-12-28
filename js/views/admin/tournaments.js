@@ -193,6 +193,7 @@ export function mountAdminTournaments(container, { autoCreate = false, reviewTid
               pointsSystem: { ...(meta.pointsSystem || DEFAULT_POINTS_SYSTEM), mode: psSel.value }
             };
             const datesStr = [startIn.value, endIn.value].filter(Boolean).join(' – ');
+            try {
             await dbUpdate({
               [`pub/${tid}/meta`]: updatedMeta,
               [`pub/index/${tid}`]: {
@@ -208,6 +209,7 @@ export function mountAdminTournaments(container, { autoCreate = false, reviewTid
             showSnackbar(t('app.saved'));
             d.close();
             load();
+            } catch (err) { showSnackbar(err?.message || 'Could not save tournament.'); }
           }
         }
       ]

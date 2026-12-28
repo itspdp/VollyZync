@@ -1,9 +1,9 @@
 /**
  * Admin Blogger Page Layout Builder + 2-Line Snippet & OBS Overlay Generator (Section 6.7 & 6.8).
  */
-import { el, clearNode, isValidHttpsUrl } from '../../core/dom.js';
+import { el, clearNode, isValidHttpsUrl, copyText } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
-import { dbGet, dbSet } from '../../core/firebase.js';
+import { dbGet, dbUpdate } from '../../core/firebase.js';
 import { showSnackbar, openModal } from '../../core/ui.js';
 import { defaultLayoutSections } from './tournaments.js';
 import { invalidateColdCache } from '../../core/transport.js';
@@ -106,12 +106,17 @@ export function mountAdminLayoutBuilder(container, { tid }) {
   }
 
   async function saveAll() {
-    await Promise.all([
-      dbSet(`pub/${tid}/layout`, { sections }),
-      dbSet(`pub/${tid}/promo/hiddenByAdmin`, hiddenByAdmin)
-    ]);
-    invalidateColdCache(`pub/${tid}`);
-    showSnackbar('Page layout saved!');
+    try {
+      await dbUpdate({
+        [`pub/${tid}/layout`]: { sections },
+        [`pub/${tid}/promo/hiddenByAdmin`]: hiddenByAdmin,
+        [`pub/${tid}/promo/updatedAt`]: Date.now()
+      });
+      invalidateColdCache(`pub/${tid}`);
+      showSnackbar('Page layout saved!');
+    } catch (err) {
+      showSnackbar(err?.message || 'Could not save layout.');
+    }
   }
 
   function render() {
@@ -126,14 +131,14 @@ export function mountAdminLayoutBuilder(container, { tid }) {
         el('h3', {}, t('admin.bloggerSnippet')),
         el('p', { class: 'label muted' }, 'Paste these 2 lines into Blogger HTML view once. Future layout edits update live automatically.'),
         el('textarea', { rows: 3, readOnly: true, value: snippet, style: { fontFamily: 'monospace', fontSize: '0.875rem' } }),
-        el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { await navigator.clipboard.writeText(snippet); showSnackbar(t('app.copied')); } }, 'Copy Snippet')
+        el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { const ok = await copyText(snippet); showSnackbar(ok ? t('app.copied') : 'Copy failed.'); } }, 'Copy Snippet')
       ),
       el('div', { class: 'card tonal stack-sm' },
         el('h3', {}, t('admin.obsUrl')),
         el('p', { class: 'label muted' }, '1920x1080 Browser Source. Supports &court=1, &s=1, &lang=hi, &bg=green.'),
         el('textarea', { rows: 3, readOnly: true, value: obsUrl, style: { fontFamily: 'monospace', fontSize: '0.875rem' } }),
         el('div', { class: 'btn-row' },
-          el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { await navigator.clipboard.writeText(obsUrl); showSnackbar(t('app.copied')); } }, 'Copy OBS URL'),
+          el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { const ok = await copyText(obsUrl); showSnackbar(ok ? t('app.copied') : obsUrl); } }, 'Copy OBS URL'),
           el('a', { class: 'btn outlined sm', href: `#/overlay?t=${encodeURIComponent(slug)}&court=1&s=0.6&bg=green`, target: '_blank' }, 'Preview')
         )
       )

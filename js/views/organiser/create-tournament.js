@@ -7,7 +7,7 @@
  */
 import {
   el, clearNode, slugify, randomId, isValidHttpsUrl, getContrastColor,
-  safeImg, m3Icon, sanitizePhoneDigits
+  safeImg, m3Icon, sanitizePhoneDigits, copyText
 } from '../../core/dom.js';
 import { compressPosterBundle } from '../../core/media.js';
 import { t } from '../../core/i18n.js';
@@ -153,7 +153,7 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
         el('strong', {}, 'Unique Tournament Link:'),
         el('p', { style: { wordBreak: 'break-all', fontSize: '0.92rem' } }, publicUrl),
         el('div', { class: 'btn-row' },
-          el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { await navigator.clipboard.writeText(publicUrl); showSnackbar(t('app.copied')); } }, t('app.copy')),
+          el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { const ok = await copyText(publicUrl); showSnackbar(ok ? t('app.copied') : publicUrl); } }, t('app.copy')),
           el('a', { class: 'btn tonal sm', href: `#/t/${encodeURIComponent(slug)}` }, 'Open Page'),
           el('a', { class: 'btn outlined sm', href: `#/organiser/${encodeURIComponent(tid)}/teams` }, t('nav.manage'))
         )
@@ -487,7 +487,7 @@ export function mountCreateTournamentView(container, { siteSettings = {}, onCrea
         [`members/${tid}/${session.user.uid}`]: { owner: true, organiser: true, scorer: true },
         [`userMemberships/${session.user.uid}/${tid}`]: { owner: true, organiser: true, scorer: true },
         [`pub/${tid}/layout`]: { sections: defaultLayoutSections() },
-        [`pub/${tid}/promo`]: { message: { title: '', body: '', btnLabel: '', btnUrl: '' }, ticker: [], prizes: [], banners: [] }
+        [`pub/${tid}/promo/message`]: { title: '', body: '', btnLabel: '', btnUrl: '' }
       };
 
       if (draft.useGroups) {

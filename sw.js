@@ -1,8 +1,9 @@
-const CACHE_NAME = 'vollyzync-shell-v2.3.2';
+const CACHE_NAME = 'vollyzync-shell-v2.4.0';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './icon-192.png',
   './css/tokens.css',
   './css/components.css',
   './css/views.css',

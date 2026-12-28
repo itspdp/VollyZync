@@ -65,9 +65,11 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
 
   function isLeaseHolder() {
     if (!lease || !session.user) return false;
-    return lease.holder === session.user.uid
-      && lease.deviceId === session.deviceId
-      && Number(lease.expiresAt || 0) > Date.now();
+    const isMyDevice = lease.holder === session.user.uid && lease.deviceId === session.deviceId;
+    if (!isMyDevice) return false;
+    // Allow uninterrupted local scoring while offline even if >30s passes; lease renews automatically on reconnect
+    if (!isConnected && wasHolder) return true;
+    return Number(lease.expiresAt || 0) > Date.now();
   }
 
   // Wake Lock with automatic re-acquire whenever scorer returns from WhatsApp / phone call!
@@ -107,12 +109,14 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
     if (!isLeaseHolder() && !session.isAdmin) return false;
     matchState = nextState;
     render();
+    // Persist synchronously to offline queue FIRST so a browser refresh mid-outage NEVER loses points
+    queueOfflineWrite(livePath, nextState);
+    if (!isConnected) return false;
     try {
       await dbSet(livePath, nextState);
       clearOfflineQueueForPath(livePath);
       return true;
     } catch {
-      queueOfflineWrite(livePath, nextState);
       return false;
     }
   }
@@ -413,10 +417,21 @@ export function mountScorerDeck(container, { tid, court = '1', onToggleOutdoor =
     try {
       let fixMeta = {};
       if (matchState.fixId) fixMeta = (await dbGet(`pub/${tid}/fixtures/${matchState.fixId}`)) || {};
+      let resolvedGroupId = fixMeta.groupId || '';
+      if (!matchState.fixId && !resolvedGroupId) {
+        const [tmA, tmB] = await Promise.all([
+          dbGet(`pub/${tid}/teams/${matchState.aId}`).catch(() => null),
+          dbGet(`pub/${tid}/teams/${matchState.bId}`).catch(() => null)
+        ]);
+        if (tmA?.groupId && tmA.groupId === tmB?.groupId) resolvedGroupId = tmA.groupId;
+      }
       const resId = randomId('res');
       const resultRec = buildResultRecord(matchState, {
-        groupId: fixMeta.groupId || '', round: fixMeta.round || '', label: fixMeta.label || ''
+        groupId: resolvedGroupId, round: fixMeta.round || '', label: fixMeta.label || ''
       });
+      if (matchState.fixId && !fixMeta.groupId && tourneyMeta?.useGroups) {
+        resultRec.isKnockout = true;
+      }
       const nextColdVer = Number(matchState.coldVer || 1) + 1;
       const updates = {
         [`pub/${tid}/results/${resId}`]: resultRec,

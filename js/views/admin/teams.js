@@ -79,6 +79,7 @@ export function mountAdminTeams(container, { tid }) {
             const nm = nameIn.value.trim();
             if (!nm) { showSnackbar('Team name is required.'); return; }
             if (!isValidImageRef(nextLogoRef)) { showSnackbar('Logo URL must start with https://'); return; }
+            try {
             const id = existing?.id || randomId('tm');
             const sh = shortIn.value.trim() || nm.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'TM';
             await dbSet(`pub/${tid}/teams/${id}`, {
@@ -93,6 +94,7 @@ export function mountAdminTeams(container, { tid }) {
             showSnackbar(t('app.saved'));
             d.close();
             load();
+            } catch (err) { showSnackbar(err?.message || 'Could not save team.'); }
           }
         }
       ]
@@ -132,11 +134,13 @@ export function mountAdminTeams(container, { tid }) {
                 order: ord
               };
             });
-            await dbUpdate(updates);
-            invalidateColdCache(`pub/${tid}`);
-            showSnackbar(`Added ${names.length} teams.`);
-            d.close();
-            load();
+            try {
+              await dbUpdate(updates);
+              invalidateColdCache(`pub/${tid}`);
+              showSnackbar(`Added ${names.length} teams.`);
+              d.close();
+              load();
+            } catch (err) { showSnackbar(err?.message || 'Could not add teams.'); }
           }
         }
       ]

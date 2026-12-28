@@ -4,7 +4,7 @@
  * - Global Info Edit Limit ON/OFF + Default Max Edits + Bulk Apply / Remove / Reset for ALL Tournaments
  * - Admin WhatsApp Number, Branding, 6-Colour Seed, Spark Transport, Footer 4-Button Contact Card (mailto:/tel:/https:)
  */
-import { el, clearNode, isValidHttpsUrl, safeUrl, getContrastColor } from '../../core/dom.js';
+import { el, clearNode, isValidHttpsUrl, safeUrl, safeImg, getContrastColor } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { dbGet, dbSet, dbUpdate, getSiteConfig } from '../../core/firebase.js';
 import { showSnackbar, confirmDialog } from '../../core/ui.js';
@@ -60,7 +60,22 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
     const appName = el('input', { type: 'text', maxLength: 60, value: cfg.appName || 'VollyZync' });
     const tagEn = el('input', { type: 'text', value: cfg.taglineEn || '' });
     const tagHi = el('input', { type: 'text', value: cfg.taglineHi || '' });
-    const logoUrl = el('input', { type: 'url', value: cfg.logoUrl || '', placeholder: 'https://...' });
+    const logoPrev = el('div', { class: 'row', style: { gap: '12px', alignItems: 'center' } });
+    const redrawLogoPrev = (url) => {
+      clearNode(logoPrev);
+      const img = safeImg(url, {
+        alt: 'Site logo preview',
+        onBroken: () => { clearNode(logoPrev); logoPrev.appendChild(el('span', { class: 'label muted' }, 'Logo image could not be loaded (check https:// URL).')); }
+      });
+      if (img) {
+        img.style.width = '48px'; img.style.height = '48px'; img.style.borderRadius = '12px'; img.style.objectFit = 'cover';
+        logoPrev.append(img, el('span', { class: 'label muted' }, 'Header logo preview'));
+      } else {
+        logoPrev.appendChild(el('span', { class: 'label muted' }, 'Using default volleyball emblem in header.'));
+      }
+    };
+    const logoUrl = el('input', { type: 'url', value: cfg.logoUrl || '', placeholder: 'https://...', onInput: () => redrawLogoPrev(logoUrl.value.trim()) });
+    redrawLogoPrev(cfg.logoUrl || '');
     const seedCol = el('input', { type: 'color', value: cfg.seedColor || '#1B6B52', style: { width: '58px', height: '42px', padding: '2px' } });
     const presetRow = el('div', { class: 'row' },
       ...presets.slice(0, 6).map((p) => el('button', {
@@ -138,10 +153,12 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
           creditFontSize: Math.max(10, Math.min(20, parseInt(fontSlider.value, 10) || 13)),
           contactButtons
         };
-        await dbSet('site/settings', payload);
-        invalidateColdCache('site/settings');
-        onSettingsChanged?.(payload);
-        showSnackbar('Site settings saved!');
+        try {
+          await dbSet('site/settings', payload);
+          invalidateColdCache('site/settings');
+          onSettingsChanged?.(payload);
+          showSnackbar('Site settings saved!');
+        } catch (err) { showSnackbar(err?.message || 'Could not save site settings.'); }
       }
     }, t('app.save'));
 
@@ -171,7 +188,9 @@ export function mountAdminSettings(container, { onSettingsChanged = null } = {})
           el('div', { class: 'field' }, el('label', {}, 'Tagline (English)'), tagEn),
           el('div', { class: 'field' }, el('label', {}, 'Tagline (Hindi)'), tagHi)
         ),
-        el('div', { class: 'field' }, el('label', {}, 'Logo URL (https://)'), logoUrl),
+        el('div', { class: 'field' }, el('label', {}, 'Header Logo URL (https://)'), logoUrl),
+        logoPrev,
+        el('div', { class: 'label muted' }, 'Tip: WhatsApp & social link previews do not run JavaScript — they read the static og-image.png file in your GitHub repo root. Replace og-image.png (1200×630) to customize the shared home URL card.'),
         el('div', { class: 'field' }, el('label', {}, 'Default Seed Colour'), presetRow)
       ),
       el('div', { class: 'card stack-sm' },

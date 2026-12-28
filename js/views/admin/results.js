@@ -4,7 +4,7 @@
  */
 import { el, clearNode, randomId } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
-import { dbGet, dbSet, dbRemove } from '../../core/firebase.js';
+import { dbGet, dbSet, dbUpdate, dbRemove } from '../../core/firebase.js';
 import { openModal, confirmDialog, showSnackbar, emptyState } from '../../core/ui.js';
 import { invalidateColdCache } from '../../core/transport.js';
 
@@ -65,6 +65,7 @@ export function mountAdminResults(container, { tid }) {
           label: t('app.save'),
           variant: 'filled',
           onClick: async (d) => {
+            try {
             const finalSets = setsCopy.map((s) => ({ a: s.a, b: s.b, w: s.a >= s.b ? 'A' : 'B' }));
             const setsA = finalSets.filter((s) => s.w === 'A').length;
             const setsB = finalSets.filter((s) => s.w === 'B').length;
@@ -81,6 +82,7 @@ export function mountAdminResults(container, { tid }) {
             showSnackbar('Result updated — standings recomputed.');
             d.close();
             load();
+            } catch (err) { showSnackbar(err?.message || 'Could not save result.'); }
           }
         }
       ]
@@ -106,6 +108,7 @@ export function mountAdminResults(container, { tid }) {
           onClick: async (d) => {
             const tm = teams.find((x) => x.id === tSel.value);
             if (!tm || !reasonIn.value.trim()) { showSnackbar('Select team and enter reason.'); return; }
+            try {
             await dbSet(`pub/${tid}/adjustments/${randomId('adj')}`, {
               teamId: tm.id,
               groupId: tm.groupId || '',
@@ -116,6 +119,7 @@ export function mountAdminResults(container, { tid }) {
             showSnackbar('Adjustment saved.');
             d.close();
             load();
+            } catch (err) { showSnackbar(err?.message || 'Could not save adjustment.'); }
           }
         }
       ]
@@ -144,10 +148,17 @@ export function mountAdminResults(container, { tid }) {
               onClick: async () => {
                 const ok = await confirmDialog({ title: 'Delete Result?', message: 'Standings will automatically recompute without this match.' });
                 if (!ok) return;
-                await dbRemove(`pub/${tid}/results/${r.id}`);
-                invalidateColdCache(`pub/${tid}`);
-                showSnackbar('Result deleted.');
-                load();
+                try {
+                  const updates = { [`pub/${tid}/results/${r.id}`]: null };
+                  if (r.fixId) {
+                    updates[`pub/${tid}/fixtures/${r.fixId}/status`] = 'scheduled';
+                    updates[`pub/${tid}/fixtures/${r.fixId}/resultId`] = '';
+                  }
+                  await dbUpdate(updates);
+                  invalidateColdCache(`pub/${tid}`);
+                  showSnackbar(r.fixId ? 'Result deleted & fixture reset to scheduled.' : 'Result deleted.');
+                  load();
+                } catch (err) { showSnackbar(err?.message || 'Could not delete result.'); }
               }
             }, t('app.delete'))
           )

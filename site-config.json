@@ -1,5 +1,5 @@
 {
-  "appVersion": "2.3.0",
+  "appVersion": "2.4.0",
   "firebaseSdkVersion": "11.0.2",
   "adminBootstrapUid": "G70T07UXaKYo7PxbvklD77qcdhB3",
   "themePresets": [
@@ -55,7 +55,7 @@
     "pollLiveMs": 5000,
     "pollPausedMs": 15000,
     "pollIdleMs": 60000,
-    "creditText": "Powered by VollyZync",
+    "creditText": "Powered by VollyZync ❤️ pdp",
     "creditFontSize": 13,
     "contactButtons": [
       {

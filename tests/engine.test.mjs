@@ -162,4 +162,27 @@ test('Guarded Round-Robin generator: blank date/time, duplicate blocking, and ma
   assert.ok(r4.blockedReason.startsWith('MAX_TEAMS_EXCEEDED'));
 });
 
+test('1-set match uses regularPoints (not decidingPoints) and no court switch', () => {
+  let s = createMatchState({ rules: { totalSets: 1, regularPoints: 25, decidingPoints: 15, winBy2: true } });
+  const d = deriveMatch(s);
+  assert.equal(d.isDecidingSet, false);
+  assert.equal(d.targetPoints, 25);
+  for (let i = 0; i < 8; i++) s = addPoint(s, 'A');
+  assert.equal(deriveMatch(s).courtSwitchNow, false);
+});
+
+test('Knockout matches between same-pool teams do not pollute pool standings', () => {
+  const teams = [
+    { id: 't1', name: 'Alpha', short: 'ALP', color: '#111111', groupId: 'g1' },
+    { id: 't2', name: 'Beta', short: 'BET', color: '#222222', groupId: 'g1' }
+  ];
+  const results = [
+    { aId: 't1', bId: 't2', setsA: 2, setsB: 0, sets: [{ a: 25, b: 18 }, { a: 25, b: 18 }], rules: { totalSets: 3 }, groupId: 'g1' },
+    { aId: 't2', bId: 't1', setsA: 2, setsB: 0, sets: [{ a: 25, b: 15 }, { a: 25, b: 15 }], rules: { totalSets: 3 }, groupId: '', round: 'Final', isKnockout: true }
+  ];
+  const table = computeStandings({ teams, results, groupId: 'g1' });
+  assert.equal(table[0].teamId, 't1');
+  assert.equal(table[0].played, 1);
+});
+
 console.log(`\nALL ${passed} ENGINE TESTS PASSED!`);

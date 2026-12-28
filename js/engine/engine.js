@@ -136,7 +136,7 @@ export function deriveMatch(state) {
   const currentSet = hist.length + 1;
 
   // Deciding set = both teams are one set short of setsNeeded
-  const isDecidingSet = !matchWinner && (setsA === setsNeeded - 1) && (setsB === setsNeeded - 1);
+  const isDecidingSet = !matchWinner && rules.totalSets > 1 && (setsA === setsNeeded - 1) && (setsB === setsNeeded - 1);
   const targetPoints = isDecidingSet ? rules.decidingPoints : rules.regularPoints;
   const effectiveCap = rules.hardCap !== null && rules.hardCap >= targetPoints ? rules.hardCap : null;
 
@@ -398,7 +398,7 @@ export function matchPointsForResult(res, pointsSystem = DEFAULT_POINTS_SYSTEM) 
   const sB = Number(res.setsB || 0);
   const totalSets = Number(res?.rules?.totalSets || Math.max(3, sA + sB));
   const setsNeeded = Math.ceil(totalSets / 2);
-  const wentDeciding = (sA === setsNeeded && sB === setsNeeded - 1) || (sB === setsNeeded && sA === setsNeeded - 1);
+  const wentDeciding = totalSets > 1 && ((sA === setsNeeded && sB === setsNeeded - 1) || (sB === setsNeeded && sA === setsNeeded - 1));
 
   if (ps.mode === 'simple2') {
     if (sA > sB) return { a: 2, b: 0 };
@@ -472,7 +472,11 @@ export function computeStandings({
 
   for (const r of results) {
     if (!r || !teamSet.has(r.aId) || !teamSet.has(r.bId)) continue;
-    if (groupId && r.groupId && r.groupId !== groupId) continue;
+    if (groupId) {
+      if (r.isKnockout === true || r.groupId === '__knockout__') continue;
+      if (r.groupId && r.groupId !== groupId) continue;
+      if (!r.groupId && r.round && /\b(quarter|semi|final|knockout|playoff|3rd)\b/i.test(String(r.round))) continue;
+    }
 
     const rowA = map.get(r.aId);
     const rowB = map.get(r.bId);

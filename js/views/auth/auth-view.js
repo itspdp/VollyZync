@@ -1,7 +1,7 @@
 /**
  * Authentication, In-App Browser Guard, Volunteer Registration & Profile view.
  */
-import { el, clearNode, detectInAppBrowser, m3Icon } from '../../core/dom.js';
+import { el, clearNode, detectInAppBrowser, m3Icon, copyText } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { session, getUserRoles, signInWithGoogle, registerUserProfile, signOutUser } from '../../core/firebase.js';
 import { showSnackbar } from '../../core/ui.js';
@@ -19,8 +19,7 @@ export function mountAuthView(container) {
         el('button', {
           type: 'button', class: 'btn filled',
           onClick: async () => {
-            try { await navigator.clipboard.writeText(window.location.href); showSnackbar(t('app.copied')); }
-            catch { showSnackbar(window.location.href); }
+            const ok = await copyText(window.location.href); showSnackbar(ok ? t('app.copied') : window.location.href);
           }
         }, t('app.copy'))
       )

@@ -5,7 +5,7 @@
  * - Self-service "Apply as Scorer" card (approved by tournament Organiser or Admin)
  * - Bottom "Create Your Own Tournament FREE" promotional CTA card
  */
-import { el, clearNode, safeImg, safeUrl, m3Icon, buildWhatsappUrl, sanitizePhoneDigits } from '../../core/dom.js';
+import { el, clearNode, safeImg, safeUrl, m3Icon, buildWhatsappUrl, sanitizePhoneDigits, copyText } from '../../core/dom.js';
 import { resolveImageRef } from '../../core/media.js';
 import { t, getLang } from '../../core/i18n.js';
 import { fetchColdNode, fetchRestNode, subscribeLiveNode } from '../../core/transport.js';
@@ -89,9 +89,15 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
   const teamName = (id) => state.teams.find((tm) => tm.id === id)?.name || id;
   const teamObj = (id) => state.teams.find((tm) => tm.id === id) || { name: id, color: '#1B6B52', short: '?' };
 
+  const PENDING_APPLY_KEY = 'vz_pending_scorer_apply';
+
   function openApplyScorerModal() {
     if (!session.user) {
-      signInWithGoogle().then(() => { if (!destroyed) openApplyScorerModal(); }).catch(() => {});
+      try { sessionStorage.setItem(PENDING_APPLY_KEY, slug); } catch { /* ignore */ }
+      signInWithGoogle().catch((err) => {
+        try { sessionStorage.removeItem(PENDING_APPLY_KEY); } catch { /* ignore */ }
+        showSnackbar(err?.message || 'Sign-in cancelled.');
+      });
       return;
     }
     const nameIn = el('input', { type: 'text', maxLength: 40, value: (session.profile?.displayName || session.user.displayName || '').slice(0, 40), placeholder: 'Your full name' });
@@ -251,7 +257,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
           el('span', { class: 'label muted' }, `${f.label || ''} · ${t('pub.court')} ${f.court || '1'}`),
           el('div', { class: 'row' },
             el('a', { class: 'btn tonal sm', href: matchHref }, t('app.openMatch')),
-            el('button', { type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'), onClick: async () => { try { await navigator.clipboard.writeText(fullMatchUrl); showSnackbar(t('app.copied')); } catch { showSnackbar(fullMatchUrl); } } }, m3Icon('link'))
+            el('button', { type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'), onClick: async () => { const ok = await copyText(fullMatchUrl); showSnackbar(ok ? t('app.copied') : fullMatchUrl); } }, m3Icon('link'))
           )
         )
       ));
@@ -394,7 +400,7 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
           onClick: async () => {
             const url = window.location.href;
             if (navigator.share) { try { await navigator.share({ title: meta?.name || 'VollyZync', url }); return; } catch { /* cancel */ } }
-            try { await navigator.clipboard.writeText(url); showSnackbar(t('app.copied')); } catch { showSnackbar(url); }
+            const ok = await copyText(url); showSnackbar(ok ? t('app.copied') : url);
           }
         }, m3Icon('share'), t('app.share'))
       )
@@ -437,6 +443,13 @@ export function mountTournamentView(container, { slug, tab = 'live', siteSetting
       await loadColdBundle(false);
 
       if (session.user) {
+        try {
+          if (sessionStorage.getItem(PENDING_APPLY_KEY) === slug) {
+            sessionStorage.removeItem(PENDING_APPLY_KEY);
+            const alreadyScorer = Boolean(session.isAdmin || session.memberships?.[tid]?.scorer || session.memberships?.[tid]?.owner);
+            if (!alreadyScorer) setTimeout(() => { if (!destroyed) openApplyScorerModal(); }, 150);
+          }
+        } catch { /* ignore */ }
         unsubReq = dbWatch(`scorerRequests/${tid}/${session.user.uid}`, (val) => {
           if (destroyed) return;
           myScorerReq = val;

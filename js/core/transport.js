@@ -20,6 +20,7 @@ export async function fetchRestNode(path, { etag = null, baseDbUrl = null } = {}
   const url = restUrl(path, baseDbUrl);
   const tryEtag = etagSupported !== false;
 
+  let etagFailed = false;
   if (tryEtag) {
     try {
       const headers = { 'X-Firebase-ETag': 'true' };
@@ -32,12 +33,15 @@ export async function fetchRestNode(path, { etag = null, baseDbUrl = null } = {}
       const data = await res.json();
       return { notModified: false, etag: nextEtag, data };
     } catch {
-      etagSupported = false;
+      if (!navigator.onLine) throw new Error('Offline');
+      etagFailed = true;
     }
   }
 
   const res = await fetch(url, { method: 'GET', mode: 'cors' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  // Only mark ETag unsupported if plain GET succeeded while online (proving CORS/header block, not offline blip)
+  if (etagFailed) etagSupported = false;
   const data = await res.json();
   return { notModified: false, etag: null, data };
 }

@@ -68,8 +68,7 @@ export async function initFirebase(baseUrl = '.') {
   fbApp = modApp.getApps().length ? modApp.getApps()[0] : modApp.initializeApp(firebaseConfig);
   fbAuth = modAuth.getAuth(fbApp);
   fbDb = modDb.getDatabase(fbApp);
-  // Complete any pending mobile redirect sign-in silently
-  modAuth.getRedirectResult(fbAuth).catch(() => {});
+
 
   window.addEventListener('online', () => { flushOfflineQueue(); });
 
@@ -143,15 +142,18 @@ export async function initFirebase(baseUrl = '.') {
 }
 
 export function getUserRoles() {
+  const isSuspended = session.profile?.status === 'suspended';
   const isApprovedUser = session.profile?.status === 'approved';
   let scorer = false;
   let organiser = false;
   let owner = false;
 
-  for (const m of Object.values(session.memberships || {})) {
-    if (m?.owner) { owner = true; organiser = true; scorer = true; }
-    if (m?.scorer) scorer = true;
-    if (m?.organiser && (isApprovedUser || m?.owner)) organiser = true;
+  if (!isSuspended) {
+    for (const m of Object.values(session.memberships || {})) {
+      if (m?.owner) { owner = true; organiser = true; scorer = true; }
+      if (m?.scorer) scorer = true;
+      if (m?.organiser && (isApprovedUser || m?.owner)) organiser = true;
+    }
   }
   if (isApprovedUser) {
     if (session.profile?.roles?.scorer) scorer = true;
@@ -191,9 +193,11 @@ export async function signInWithGoogle() {
     return cred.user;
   } catch (err) {
     const code = String(err?.code || '');
-    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-      await modAuth.signInWithRedirect(fbAuth, provider);
-      return null;
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Sign-in popup was blocked by your browser. Please allow popups for this site and tap Sign in again.');
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Sign-in was cancelled. Tap Sign in to try again.');
     }
     throw err;
   }

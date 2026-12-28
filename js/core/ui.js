@@ -4,7 +4,7 @@
  * - Upward-Popping Footer Contact Card (never hidden behind bottom nav, closes on Escape or outside tap)
  * - Native <dialog> Modals & Bottom Sheets, Undo Snackbar, Dual Poster/Thumb Image Picker
  */
-import { el, clearNode, safeUrl, safeImg, getContrastColor, m3Icon } from './dom.js';
+import { el, clearNode, safeUrl, safeImg, getContrastColor, m3Icon, copyText } from './dom.js';
 import { t, getLang } from './i18n.js';
 import { uploadTempMedia, resolveImageRef } from './media.js';
 
@@ -88,7 +88,10 @@ export function openModal({ title, body, actions = [], onClose = null }) {
     dlg.appendChild(footer);
   }
 
+  const onBackdropClick = (e) => { if (e.target === dlg) dlg.close('cancel'); };
+  dlg.addEventListener('click', onBackdropClick);
   const handleClose = () => {
+    dlg.removeEventListener('click', onBackdropClick);
     dlg.removeEventListener('close', handleClose);
     if (typeof onClose === 'function') onClose(dlg.returnValue);
   };
@@ -118,7 +121,10 @@ export function openSheet({ title, body, actions = [], onClose = null }) {
     dlg.appendChild(footer);
   }
 
+  const onBackdropClick = (e) => { if (e.target === dlg) dlg.close('cancel'); };
+  dlg.addEventListener('click', onBackdropClick);
   const handleClose = () => {
+    dlg.removeEventListener('click', onBackdropClick);
     dlg.removeEventListener('close', handleClose);
     if (typeof onClose === 'function') onClose(dlg.returnValue);
   };
@@ -463,7 +469,7 @@ export function renderFooterCard(container, siteSettings = {}) {
         onClick: () => {
           if (isMail) {
             const addr = href.slice(7).split('?')[0];
-            navigator.clipboard?.writeText(addr).then(() => showSnackbar(`Opening mail app (copied ${addr})`)).catch(() => {});
+            copyText(addr).then((ok) => { if (ok) showSnackbar(`Opening mail app (copied ${addr})`); });
           }
         }
       }, glyph, ' ', b.label || 'Link'));

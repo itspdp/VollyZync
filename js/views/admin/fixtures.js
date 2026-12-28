@@ -5,7 +5,7 @@
  *   leaves scheduledDate & scheduledTime blank by default)
  * - Direct individual Match URL copy button per fixture
  */
-import { el, clearNode, randomId, m3Icon } from '../../core/dom.js';
+import { el, clearNode, randomId, m3Icon, copyText } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { dbGet, dbSet, dbUpdate, dbRemove } from '../../core/firebase.js';
 import { generateRoundRobinFixtures, FIXTURE_LIMITS } from '../../engine/engine.js';
@@ -53,10 +53,15 @@ export function mountAdminFixtures(container, { tid }) {
           variant: 'filled',
           onClick: async (d) => {
             if (!nameIn.value.trim()) return;
-            await dbSet(`pub/${tid}/groups/${randomId('grp')}`, { name: nameIn.value.trim(), order: groups.length + 1 });
-            invalidateColdCache(`pub/${tid}`);
-            d.close();
-            load();
+            try {
+              await dbUpdate({
+                [`pub/${tid}/groups/${randomId('grp')}`]: { name: nameIn.value.trim(), order: groups.length + 1 },
+                [`pub/${tid}/meta/useGroups`]: true
+              });
+              invalidateColdCache(`pub/${tid}`);
+              d.close();
+              load();
+            } catch (err) { showSnackbar(err?.message || 'Could not add group.'); }
           }
         }
       ]
@@ -151,6 +156,7 @@ export function mountAdminFixtures(container, { tid }) {
           variant: 'filled',
           onClick: async (d) => {
             if (!aId || !bId || aId === bId) { showSnackbar('Select two different teams.'); return; }
+            try {
             const id = existing?.id || randomId('fx');
             await dbSet(`pub/${tid}/fixtures/${id}`, {
               aId, bId,
@@ -168,6 +174,7 @@ export function mountAdminFixtures(container, { tid }) {
             showSnackbar(t('app.saved'));
             d.close();
             load();
+            } catch (err) { showSnackbar(err?.message || 'Could not save fixture.'); }
           }
         }
       ]
@@ -224,8 +231,13 @@ export function mountAdminFixtures(container, { tid }) {
             onClick: async () => {
               const ok = await confirmDialog({ title: `Delete ${g.name}?`, message: 'Teams remain in the registry as No Group.' });
               if (!ok) return;
-              await dbRemove(`pub/${tid}/groups/${g.id}`);
-              load();
+              try {
+                const updates = { [`pub/${tid}/groups/${g.id}`]: null };
+                if (groups.length <= 1) updates[`pub/${tid}/meta/useGroups`] = false;
+                await dbUpdate(updates);
+                invalidateColdCache(`pub/${tid}`);
+                load();
+              } catch (err) { showSnackbar(err?.message || 'Could not delete group.'); }
             }
           }, t('app.delete'))
         )
@@ -276,7 +288,7 @@ export function mountAdminFixtures(container, { tid }) {
         el('div', { class: 'row' },
           el('button', {
             type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'),
-            onClick: async () => { await navigator.clipboard.writeText(matchUrl); showSnackbar(t('app.copied')); }
+            onClick: async () => { const ok = await copyText(matchUrl); showSnackbar(ok ? t('app.copied') : matchUrl); }
           }, m3Icon('link')),
           el('button', {
             type: 'button', class: 'icon-btn', disabled: idx === 0,

@@ -242,3 +242,35 @@ export function buildScoreShareUrl({
   if (matchUrl) lines.push(`Watch live: ${matchUrl}`);
   return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+
+/**
+ * Reliable clipboard copy with hidden textarea fallback for iOS Safari / HTTP contexts.
+ * Returns true on success, false if blocked.
+ */
+export async function copyText(str) {
+  const text = String(str ?? '');
+  if (!text) return false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* fall through */ }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}

@@ -127,6 +127,9 @@ async function mountEmbed(hostEl) {
   if (!slug) return;
 
   const shadow = hostEl.shadowRoot || hostEl.attachShadow({ mode: 'open' });
+  shadow.addEventListener('click', (e) => {
+    if (contactOpen && !e.target.closest?.('.contact-wrap')) { contactOpen = false; render(); }
+  });
   const style = h('style', {}, SHADOW_CSS);
   const root = h('div', { class: 'wrap' }, h('div', { class: 'card' }, 'Loading live volleyball scoreboard...'));
   shadow.replaceChildren(style, root);
@@ -139,6 +142,7 @@ async function mountEmbed(hostEl) {
   let mediaCache = new Map();
   let liveMap = {};
   let activeCourt = '1';
+  let userPickedCourt = false;
   let bannerIdx = 0;
   let contactOpen = false;
   let lastColdVer = null;
@@ -230,7 +234,7 @@ async function mountEmbed(hostEl) {
         ...(courts.length > 1 ? courts.map((c) => h('button', {
           type: 'button',
           class: `btn ${c === activeCourt ? '' : 'tonal'}`,
-          onClick: () => { activeCourt = c; render(); }
+          onClick: () => { userPickedCourt = true; activeCourt = c; render(); }
         }, `${label('Court', 'कोर्ट')} ${c}`)) : []),
         st && st.st !== 'idle' ? h('span', { class: 'badge live' }, label('LIVE (~5s)', 'लाइव (~5 सेकंड)')) : null
       )
@@ -326,7 +330,7 @@ async function mountEmbed(hostEl) {
     if (!contactOpen) {
       anchor.appendChild(h('button', {
         type: 'button', class: 'btn tonal',
-        onClick: () => { contactOpen = true; render(); }
+        onClick: (e) => { e.stopPropagation(); contactOpen = true; render(); }
       }, label('Contact', 'संपर्क')));
     } else {
       const card = h('div', { class: 'contact-card' },
@@ -518,6 +522,13 @@ async function mountEmbed(hostEl) {
     try {
       const data = await restGet(`pub/${tid}/live`);
       liveMap = data || {};
+      if (!userPickedCourt) {
+        const cur = liveMap?.[activeCourt];
+        if (!cur || cur.st === 'idle') {
+          const firstLive = Object.keys(liveMap).find((c) => liveMap[c] && liveMap[c].st !== 'idle');
+          if (firstLive) activeCourt = firstLive;
+        }
+      }
       let coldReloaded = false;
       const maxVer = Object.values(liveMap).reduce((m, c) => Math.max(m, Number(c?.coldVer || 0)), 0);
       if (lastColdVer !== null && maxVer > lastColdVer) {

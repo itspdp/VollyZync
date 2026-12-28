@@ -58,8 +58,7 @@ export function createTeamPoolBoard(host, {
             const names = area.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
             if (!names.length) return;
             const list = names.map((nm, i) => makeTeamObj(nm, targetGroupId, i));
-            await onAddTeams?.(list);
-            d.close();
+            try { await onAddTeams?.(list); d.close(); } catch (err) { showSnackbar(err?.message || 'Could not add teams.'); }
           }
         }
       ]
@@ -79,8 +78,7 @@ export function createTeamPoolBoard(host, {
           onClick: async (d) => {
             const nm = nameIn.value.trim();
             if (!nm) return;
-            await onAddGroup?.(nm);
-            d.close();
+            try { await onAddGroup?.(nm); d.close(); } catch (err) { showSnackbar(err?.message || 'Could not add pool.'); }
           }
         }
       ]
@@ -99,8 +97,7 @@ export function createTeamPoolBoard(host, {
           onClick: async (d) => {
             const nm = nameIn.value.trim();
             if (!nm) return;
-            await onRenameGroup?.(grp.id, nm);
-            d.close();
+            try { await onRenameGroup?.(grp.id, nm); d.close(); } catch (err) { showSnackbar(err?.message || 'Could not rename pool.'); }
           }
         }
       ]
@@ -139,8 +136,7 @@ export function createTeamPoolBoard(host, {
             if (!nm) { showSnackbar('Team name is required.'); return; }
             if (!isValidImageRef(nextLogo)) { showSnackbar('Logo URL must start with https://'); return; }
             const sh = shortIn.value.trim() || nm.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'TM';
-            await onEditTeam?.(tm.id, { name: nm, short: sh.slice(0, 12), color: colIn.value, logoUrl: nextLogo });
-            d.close();
+            try { await onEditTeam?.(tm.id, { name: nm, short: sh.slice(0, 12), color: colIn.value, logoUrl: nextLogo }); d.close(); } catch (err) { showSnackbar(err?.message || 'Could not update team.'); }
           }
         }
       ]

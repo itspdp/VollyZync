@@ -6,7 +6,7 @@
  */
 import {
   el, clearNode, safeUrl, isValidHttpsUrl, isValidImageRef, randomId,
-  sanitizePhoneDigits, m3Icon
+  sanitizePhoneDigits, m3Icon, copyText
 } from '../../core/dom.js';
 import { purgeExpiredMedia } from '../../core/media.js';
 import { t } from '../../core/i18n.js';
@@ -357,6 +357,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
             label: t('app.save'), variant: 'filled',
             onClick: async (d) => {
               if (!aId || !bId || aId === bId) { showSnackbar('Choose two different teams.'); return; }
+              try {
               const id = existing?.id || randomId('fx');
               await dbSet(`pub/${currentTid}/fixtures/${id}`, {
                 aId, bId, groupId: existing?.groupId || '',
@@ -373,6 +374,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
               showSnackbar(t('app.saved'));
               d.close();
               reloadCurrentTournament();
+              } catch (err) { showSnackbar(err?.message || 'Could not save match.'); }
             }
           }
         ]
@@ -420,16 +422,18 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
           el('div', { class: 'label muted' }, `${f.round || ''} · ${t('pub.court')} ${f.court || '1'} · ${sched} · ${f.status.toUpperCase()}`)
         ),
         el('div', { class: 'row' },
-          el('button', { type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'), onClick: async () => { await navigator.clipboard.writeText(matchUrl); showSnackbar(t('app.copied')); } }, m3Icon('link')),
+          el('button', { type: 'button', class: 'icon-btn tonal', 'aria-label': t('app.copyMatchLink'), onClick: async () => { const ok = await copyText(matchUrl); showSnackbar(ok ? t('app.copied') : matchUrl); } }, m3Icon('link')),
           el('button', { type: 'button', class: 'btn tonal sm', onClick: () => openAddMatchModal(f) }, t('app.edit')),
           el('button', {
             type: 'button', class: 'btn danger-tonal sm',
             onClick: async () => {
               const ok = await confirmDialog({ title: 'Delete match?', message: `${teamName(f.aId)} vs ${teamName(f.bId)}` });
               if (!ok) return;
-              await dbRemove(`pub/${currentTid}/fixtures/${f.id}`);
-              invalidateColdCache(`pub/${currentTid}`);
-              reloadCurrentTournament();
+              try {
+                await dbRemove(`pub/${currentTid}/fixtures/${f.id}`);
+                invalidateColdCache(`pub/${currentTid}`);
+                reloadCurrentTournament();
+              } catch (err) { showSnackbar(err?.message || 'Could not delete match.'); }
             }
           }, t('app.delete'))
         )
@@ -448,32 +452,49 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
     const approvedIds = Object.entries(membersMap).filter(([, m]) => m?.scorer).map(([uid, m]) => ({ uid, ...m }));
 
     async function approveScorer(req) {
-      const existing = membersMap[req.uid] || {};
-      const nextMemb = { ...existing, scorer: true };
-      await dbUpdate({
-        [`scorerRequests/${currentTid}/${req.uid}/status`]: 'approved',
-        [`members/${currentTid}/${req.uid}`]: nextMemb,
-        [`userMemberships/${req.uid}/${currentTid}`]: nextMemb
-      });
-      showSnackbar(`${req.displayName} approved as Scorer!`);
-      reloadCurrentTournament();
+      try {
+        const existing = membersMap[req.uid] || {};
+        const nextMemb = { ...existing, scorer: true };
+        await dbUpdate({
+          [`scorerRequests/${currentTid}/${req.uid}/status`]: 'approved',
+          [`members/${currentTid}/${req.uid}`]: nextMemb,
+          [`userMemberships/${req.uid}/${currentTid}`]: nextMemb
+        });
+        showSnackbar(`${req.displayName} approved as Scorer!`);
+        reloadCurrentTournament();
+      } catch (err) {
+        showSnackbar(err?.message || 'Could not approve scorer.');
+      }
     }
 
     async function rejectScorer(req) {
-      await dbUpdate({ [`scorerRequests/${currentTid}/${req.uid}/status`]: 'rejected' });
-      reloadCurrentTournament();
+      try {
+        await dbUpdate({ [`scorerRequests/${currentTid}/${req.uid}/status`]: 'rejected' });
+        showSnackbar('Application rejected.');
+        reloadCurrentTournament();
+      } catch (err) {
+        showSnackbar(err?.message || 'Could not update request.');
+      }
     }
 
     async function removeScorer(uid) {
       if (uid === meta.ownerUid) { showSnackbar('Tournament owner cannot be removed.'); return; }
-      const existing = membersMap[uid] || {};
-      const nextMemb = existing.organiser ? { ...existing, scorer: false } : null;
-      await dbUpdate({
-        [`members/${currentTid}/${uid}`]: nextMemb,
-        [`userMemberships/${uid}/${currentTid}`]: nextMemb,
-        [`scorerRequests/${currentTid}/${uid}/status`]: 'rejected'
-      });
-      reloadCurrentTournament();
+      try {
+        const existing = membersMap[uid] || {};
+        const nextMemb = existing.organiser ? { ...existing, scorer: false } : null;
+        const updates = {
+          [`members/${currentTid}/${uid}`]: nextMemb,
+          [`userMemberships/${uid}/${currentTid}`]: nextMemb
+        };
+        if (scorerRequests.some((r) => r.uid === uid)) {
+          updates[`scorerRequests/${currentTid}/${uid}/status`] = 'rejected';
+        }
+        await dbUpdate(updates);
+        showSnackbar('Scorer access removed.');
+        reloadCurrentTournament();
+      } catch (err) {
+        showSnackbar(err?.message || 'Could not remove scorer.');
+      }
     }
 
     host.appendChild(el('h2', {}, `${t('org.scorerAppsTitle')} (${pending.length})`));
@@ -634,10 +655,10 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
         el('p', { style: { wordBreak: 'break-all', fontSize: '0.92rem' } }, el('strong', {}, uniqueUrl)),
         el('div', { class: 'qr-box', style: { alignSelf: 'center' } }, createQrSvg(uniqueUrl, 180)),
         el('div', { class: 'btn-row' },
-          el('button', { type: 'button', class: 'btn filled', onClick: async () => { await navigator.clipboard.writeText(uniqueUrl); showSnackbar(t('app.copied')); } }, t('app.copy')),
+          el('button', { type: 'button', class: 'btn filled', onClick: async () => { const ok = await copyText(uniqueUrl); showSnackbar(ok ? t('app.copied') : uniqueUrl); } }, t('app.copy')),
           el('button', { type: 'button', class: 'btn tonal', onClick: async () => {
             if (navigator.share) { try { await navigator.share({ title: meta.name, url: uniqueUrl }); return; } catch { /* cancel */ } }
-            await navigator.clipboard.writeText(uniqueUrl); showSnackbar(t('app.copied'));
+            const ok = await copyText(uniqueUrl); showSnackbar(ok ? t('app.copied') : uniqueUrl);
           } }, t('app.share'))
         )
       )
@@ -647,7 +668,7 @@ export function mountOrganiserWorkspace(container, { activeTid = '', tab = 'deta
       cards.push(el('div', { class: 'card tonal stack' },
         el('h3', {}, t('scorer.shareTitle')),
         el('p', { style: { wordBreak: 'break-all' } }, adminScoreUrl),
-        el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { await navigator.clipboard.writeText(adminScoreUrl); showSnackbar(t('app.copied')); } }, t('app.copy'))
+        el('button', { type: 'button', class: 'btn filled sm', onClick: async () => { const ok = await copyText(adminScoreUrl); showSnackbar(ok ? t('app.copied') : adminScoreUrl); } }, t('app.copy'))
       ));
     }
 
